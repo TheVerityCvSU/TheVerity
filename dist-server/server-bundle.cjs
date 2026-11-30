@@ -112640,6 +112640,16 @@ var require_compilerService = __commonJS({
     var { exec, execSync } = require("child_process");
     var dotnetManager2 = require_dotnetManager();
     var COMPILER_BASE_DIR = path2.join(os3.tmpdir(), "verity_compiler_base_template");
+    function isLowSpecCompileHost() {
+      if (process.env.VERITY_LOW_SPEC === "true") return true;
+      if (process.env.VERITY_LOW_SPEC === "false") return false;
+      try {
+        return os3.totalmem() <= Math.round(4.5 * 1024 * 1024 * 1024) || Array.isArray(os3.cpus()) && os3.cpus().length <= 4;
+      } catch (_) {
+        return false;
+      }
+    }
+    var LOW_SPEC_HOST = isLowSpecCompileHost();
     var OFFLINE_DOTNET_ENV = {
       ...process.env,
       DOTNET_CLI_TELEMETRY_OPTOUT: "1",
@@ -112649,7 +112659,12 @@ var require_compilerService = __commonJS({
       NUGET_CERTREVOCATIONMODE: "offline",
       DOTNET_MULTILEVEL_LOOKUP: "0",
       DOTNET_GENERATE_ASPNET_CERTIFICATE: "0",
-      POWERSHELL_TELEMETRY_OPTOUT: "1"
+      POWERSHELL_TELEMETRY_OPTOUT: "1",
+      ...LOW_SPEC_HOST ? {
+        DOTNET_GCHeapHardLimit: "0x18000000",
+        DOTNET_TieredCompilation: "0",
+        MSBUILDDISABLENODEREUSE: "1"
+      } : {}
     };
     var OFFLINE_NUGET_CONFIG = `<?xml version="1.0" encoding="utf-8"?>
 <configuration>
@@ -112938,7 +112953,7 @@ var require_compilerService = __commonJS({
               "-nologo",
               "-target:exe",
               "-nullable:enable",
-              "-parallel+",
+              LOW_SPEC_HOST ? "-parallel-" : "-parallel+",
               ...dlls.map((d5) => `"-r:${path2.join(roslyn.refDir, d5)}"`)
             ];
             fs3.writeFileSync(rspFile, rspLines.join("\r\n"), "utf8");
@@ -112968,7 +112983,8 @@ var require_compilerService = __commonJS({
           "-v",
           "q",
           "-clp:NoSummary",
-          "-m",
+          LOW_SPEC_HOST ? "-m:1" : "-m",
+          ...LOW_SPEC_HOST ? ["-p:UseSharedCompilation=false"] : [],
           "-p:UseAppHost=false",
           "-p:ProduceReferenceAssembly=false",
           "-p:RunAnalyzers=false",

@@ -3,17 +3,7 @@ import { createRoot } from 'react-dom/client';
 import './index.css';
 import App from './App.jsx';
 import { GoogleOAuthProvider } from '@react-oauth/google';
-import { MotionConfig } from 'framer-motion';
-import { useLowSpecMode } from './hooks/useLowSpecMode';
-
-function AdaptiveMotionConfig({ children }) {
-  const { isLowSpec } = useLowSpecMode();
-  return (
-    <MotionConfig reducedMotion={isLowSpec ? 'always' : 'never'}>
-      {children}
-    </MotionConfig>
-  );
-}
+import AdaptiveMotionConfig from './components/AdaptiveMotionConfig';
 
 class ErrorBoundary extends React.Component {
   constructor(props) {
