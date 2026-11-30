@@ -221,15 +221,73 @@ function registerUserRoutes(app, { db, io, JWT_SECRET, authMiddleware, settingsS
         if (req.params.email === 'profile') return next();
         try {
             const email = decodeURIComponent(req.params.email);
-            const info = await db.run('DELETE FROM users WHERE LOWER(email) = LOWER(?)', email);
+            const cleanEmail = email.trim().toLowerCase();
+            const existingUser = await db.get('SELECT id, name, email, role FROM users WHERE LOWER(email) = ?', cleanEmail);
+            if (!existingUser) return res.status(404).json({ message: 'User not found' });
+
+            const userId = existingUser.id;
+            const userName = (existingUser.name || '').trim();
+
+            const enrRows = await db.all(
+                'SELECT classroom_id, student_email FROM enrollments WHERE LOWER(TRIM(student_email)) = ? OR (student_id IS NOT NULL AND CAST(student_id AS TEXT) = CAST(? AS TEXT))',
+                cleanEmail, userId
+            ).catch(() => []);
+            const subRows = userName
+                ? await db.all('SELECT assignment_id, student_name FROM submissions WHERE LOWER(TRIM(student_name)) = LOWER(?)', userName).catch(() => [])
+                : [];
+            const gradeRows = await db.all(
+                'SELECT assignment_id, student_id FROM grades WHERE CAST(student_id AS TEXT) = CAST(? AS TEXT) OR LOWER(TRIM(student_id)) = ? OR (? != \'\' AND LOWER(TRIM(student_id)) = LOWER(?))',
+                userId, cleanEmail, userName, userName
+            ).catch(() => []);
+
+            await db.run(
+                'DELETE FROM enrollments WHERE LOWER(TRIM(student_email)) = ? OR (student_id IS NOT NULL AND CAST(student_id AS TEXT) = CAST(? AS TEXT))',
+                cleanEmail, userId
+            ).catch(() => { });
+            if (userName) {
+                await db.run('DELETE FROM submissions WHERE LOWER(TRIM(student_name)) = LOWER(?)', userName).catch(() => { });
+            }
+            await db.run(
+                'DELETE FROM grades WHERE CAST(student_id AS TEXT) = CAST(? AS TEXT) OR LOWER(TRIM(student_id)) = ? OR (? != \'\' AND LOWER(TRIM(student_id)) = LOWER(?))',
+                userId, cleanEmail, userName, userName
+            ).catch(() => { });
+            await db.run(
+                'DELETE FROM proctor_logs WHERE LOWER(TRIM(student_email)) = ? OR (student_id IS NOT NULL AND CAST(student_id AS TEXT) = CAST(? AS TEXT))',
+                cleanEmail, userId
+            ).catch(() => { });
+            await db.run(
+                'DELETE FROM security_flags WHERE CAST(student_id AS TEXT) = CAST(? AS TEXT) OR (? != \'\' AND LOWER(TRIM(student_name)) = LOWER(?))',
+                userId, userName, userName
+            ).catch(() => { });
+            await db.run('DELETE FROM otp_verifications WHERE LOWER(email) = ?', cleanEmail).catch(() => { });
+            await db.run('DELETE FROM user_notification_preferences WHERE LOWER(user_email) = ?', cleanEmail).catch(() => { });
+
+            const info = await db.run('DELETE FROM users WHERE LOWER(email) = ?', cleanEmail);
             if (info.changes === 0) return res.status(404).json({ message: 'User not found' });
-            await db.recordSyncDeletion('users', email.trim().toLowerCase());
+
+            for (const en of (enrRows || [])) {
+                const em = (en?.student_email || cleanEmail).trim().toLowerCase();
+                if (en?.classroom_id != null && em) {
+                    await db.recordSyncDeletion('enrollments', `${en.classroom_id}_${em}`).catch(() => { });
+                }
+            }
+            for (const sb of (subRows || [])) {
+                if (sb?.assignment_id != null && sb?.student_name) {
+                    await db.recordSyncDeletion('submissions', `${sb.assignment_id}_${String(sb.student_name).trim().toLowerCase()}`).catch(() => { });
+                }
+            }
+            for (const gr of (gradeRows || [])) {
+                if (gr?.assignment_id != null && gr?.student_id != null) {
+                    await db.recordSyncDeletion('grades', `${gr.assignment_id}_${String(gr.student_id).trim().toLowerCase()}`).catch(() => { });
+                }
+            }
+            await db.recordSyncDeletion('users', cleanEmail);
             try {
                 io.to('role:admin').emit('users_updated');
                 io.to('role:admin').emit('admin_stats_update');
                 db.triggerSync();
             } catch (_) { }
-            res.status(200).json({ message: 'User deleted' });
+            res.status(200).json({ message: 'User and associated records permanently deleted' });
         } catch (e) {
             res.status(500).json({ message: e.message });
         }
@@ -245,6 +303,7 @@ function registerUserRoutes(app, { db, io, JWT_SECRET, authMiddleware, settingsS
             try {
                 io.to('role:admin').emit('users_updated');
                 io.to('role:admin').emit('admin_stats_update');
+                db.triggerSync();
             } catch (_) { }
             res.status(200).json({ message: 'User status updated' });
         } catch (e) {

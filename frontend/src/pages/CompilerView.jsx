@@ -2,8 +2,9 @@ import { useState, useRef, useEffect } from 'react';
 import '../utils/monaco/monacoConfig.js';
 import Editor from '@monaco-editor/react';
 import { useDarkMode } from '../hooks/useDarkMode';
+import { useLowSpecMode } from '../hooks/useLowSpecMode';
 import { registerMonacoSnippets } from '../utils/monaco/registerMonacoSnippets.js';
-import { getCompilerMonacoOptions } from '../utils/monaco/compilerMonacoOptions';
+import { getCompilerMonacoOptions, getPerformanceMonacoOverrides } from '../utils/monaco/compilerMonacoOptions';
 import {
   DEFAULT_TERMINAL_H,
   loadSavedCode,
@@ -19,6 +20,7 @@ import CompilerTerminal from '../components/compiler/CompilerTerminal';
 
 export default function CompilerView() {
   const { isDark } = useDarkMode();
+  const { isLowSpec } = useLowSpecMode();
   const theme = getCompilerTheme(isDark);
 
   const [code, setCode] = useState(loadSavedCode);
@@ -65,8 +67,8 @@ export default function CompilerView() {
   }, [termH, termCollapsed]);
 
   useEffect(() => {
-    editorRef.current?.updateOptions({ fontSize });
-  }, [fontSize]);
+    editorRef.current?.updateOptions({ fontSize, ...getPerformanceMonacoOverrides(isLowSpec) });
+  }, [fontSize, isLowSpec]);
 
   const handleAddFile = () => {
     const num = extraFiles.length + 2;
@@ -243,7 +245,7 @@ export default function CompilerView() {
                 [50, 150, 400, 900].forEach((ms) => setTimeout(() => editorRef.current?.layout(), ms));
                 editor.focus();
               }}
-              options={getCompilerMonacoOptions(fontSize)}
+              options={getCompilerMonacoOptions(fontSize, isLowSpec)}
             />
           </div>
         </div>

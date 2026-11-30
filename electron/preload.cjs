@@ -11,6 +11,9 @@ if (isAdminApp) {
 contextBridge.exposeInMainWorld('electronAPI', {
   isAdminApp,
   getAppVersion: () => ipcRenderer.invoke('get-app-version'),
+  getLocalCompilerSecret: () => ipcRenderer.invoke('get-local-compiler-secret'),
+  getLowSpecProfile: () => ipcRenderer.invoke('get-low-spec-profile'),
+  setLowSpecPreference: (mode) => ipcRenderer.invoke('set-low-spec-preference', mode),
   startAppUpdate: (downloadUrl) => ipcRenderer.invoke('start-app-update', downloadUrl),
   installAppUpdate: () => ipcRenderer.invoke('install-app-update'),
   onUpdateDownloadProgress: (callback) => {

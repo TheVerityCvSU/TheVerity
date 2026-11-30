@@ -108,6 +108,18 @@ function createMockPgClient({ failTable = null } = {}) {
       deleted_at TEXT NOT NULL,
       PRIMARY KEY (table_name, record_key)
     );
+    CREATE TABLE proctor_session_logs (
+      id INTEGER PRIMARY KEY AUTOINCREMENT,
+      classroom_id TEXT,
+      assignment_id TEXT,
+      student_id TEXT,
+      student_name TEXT,
+      action TEXT,
+      message TEXT,
+      time TEXT,
+      color TEXT,
+      created_at TEXT DEFAULT CURRENT_TIMESTAMP
+    );
   `);
 
   const client = {
@@ -251,6 +263,18 @@ function createLocalSyncSqlite() {
       record_key TEXT NOT NULL,
       deleted_at TEXT NOT NULL,
       PRIMARY KEY (table_name, record_key)
+    );
+    CREATE TABLE proctor_session_logs (
+      id INTEGER PRIMARY KEY AUTOINCREMENT,
+      classroom_id TEXT,
+      assignment_id TEXT,
+      student_id TEXT,
+      student_name TEXT,
+      action TEXT,
+      message TEXT,
+      time TEXT,
+      color TEXT,
+      created_at TEXT DEFAULT CURRENT_TIMESTAMP
     );
   `);
   return local;
@@ -468,6 +492,44 @@ test('updater.cjs: blocks HTTPS->HTTP downgrade and invalid non-PE binaries, ver
     assert.equal(fs.existsSync(savedPath), true);
   } finally {
     await new Promise(resolve => srv.close(resolve));
+    fs.rmSync(tmpDir, { recursive: true, force: true });
+  }
+});
+
+test('perf-config.cjs: persists low-spec preference (auto/on/off) and tunes fork/chromium limits', () => {
+  const { getLowSpecProfile, writeLowSpecPreference, getServerForkOptions, configureElectronPerformance } = require('../../electron/perf-config.cjs');
+  const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'verity_perf_test_'));
+  const switches = [];
+  const fakeApp = {
+    getPath: () => tmpDir,
+    commandLine: {
+      appendSwitch: (k, v) => switches.push([k, v]),
+    },
+  };
+
+  try {
+    const initial = getLowSpecProfile(fakeApp);
+    assert.equal(initial.preference, 'auto');
+
+    const forcedOn = writeLowSpecPreference(fakeApp, 'on');
+    assert.equal(forcedOn.preference, 'on');
+    assert.equal(forcedOn.effectiveLowSpec, true);
+    const onFork = getServerForkOptions(forcedOn);
+    assert.deepEqual(onFork.execArgv, ['--max-old-space-size=256']);
+    assert.equal(onFork.envOverrides.VERITY_LOW_SPEC, 'true');
+
+    const forcedOff = writeLowSpecPreference(fakeApp, 'off');
+    assert.equal(forcedOff.preference, 'off');
+    assert.equal(forcedOff.effectiveLowSpec, false);
+    const offFork = getServerForkOptions(forcedOff);
+    assert.deepEqual(offFork.execArgv, ['--max-old-space-size=512']);
+    assert.equal(offFork.envOverrides.VERITY_LOW_SPEC, 'false');
+
+    writeLowSpecPreference(fakeApp, 'on');
+    configureElectronPerformance(fakeApp);
+    assert.equal(switches.some(([k]) => k === 'enable-low-end-device-mode'), true);
+    assert.equal(switches.some(([k, v]) => k === 'renderer-process-limit' && v === '2'), true);
+  } finally {
     fs.rmSync(tmpDir, { recursive: true, force: true });
   }
 });

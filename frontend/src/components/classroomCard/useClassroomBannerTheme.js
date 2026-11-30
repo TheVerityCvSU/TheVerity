@@ -1,5 +1,5 @@
 import { useState, useEffect } from 'react';
-import { getClassroomTheme } from '../../data/classroomTheme';
+import { getClassroomTheme, doesClassroomMatchThemeEvent } from '../../data/classroomTheme';
 
 export function useClassroomBannerTheme(classroom) {
   const classroomKey = `${classroom?.id ?? ''}|${classroom?.code ?? ''}|${classroom?.section ?? ''}|${classroom?.name ?? ''}|${typeof classroom?.theme === 'string' ? classroom.theme : JSON.stringify(classroom?.theme || null)}`;
@@ -15,12 +15,7 @@ export function useClassroomBannerTheme(classroom) {
     const handleBannerUpdate = (e) => {
       const detail = e.detail;
       if (!detail) return;
-      const matches =
-        (classroom?.id != null && String(detail.classroomId) === String(classroom.id)) ||
-        (classroom?.code && detail.code && String(detail.code).toLowerCase() === String(classroom.code).toLowerCase()) ||
-        (classroom?.section && detail.code && String(detail.code).toLowerCase() === String(classroom.section).toLowerCase()) ||
-        (classroom?.name && detail.name && String(detail.name).toLowerCase() === String(classroom.name).toLowerCase()) ||
-        (detail.keys && detail.keys.includes(`verity_classroom_theme_${classroom?.id}`));
+      const matches = doesClassroomMatchThemeEvent(classroom, detail);
 
       if (matches && detail.theme) {
         setTheme(detail.theme);

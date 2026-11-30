@@ -9,7 +9,7 @@ import {
   getCachedClassrooms,
   saveCachedClassrooms
 } from '../data/classroomCache';
-import { getThemeStorageKeys } from '../data/classroomTheme';
+import { getThemeStorageKeys, doesClassroomMatchThemeEvent } from '../data/classroomTheme';
 
 const getStudentLocalArchivedKey = (user) => `verity_student_local_archived_${user?.id || user?.email || 'anon'}`;
 
@@ -36,13 +36,16 @@ export function useStudentClassrooms({ currentUser, socket }) {
     );
   });
 
-  const [loadingClassrooms, setLoadingClassrooms] = useState(true);
+  const [loadingClassrooms, setLoadingClassrooms] = useState(() => {
+    return getCachedClassrooms(currentUser, 'student').filter(c => !isPhantomClassroom(c)).length === 0;
+  });
   const [archiveClassConfirm, setArchiveClassConfirm] = useState(null);
 
   const [isModalOpen, setIsModalOpen] = useState(false);
   const [classCode, setClassCode] = useState('');
   const [joinError, setJoinError] = useState('');
   const [isJoining, setIsJoining] = useState(false);
+  const [joinSuccessMessage, setJoinSuccessMessage] = useState('');
 
   const studentUserKey = currentUser?.id || currentUser?.email || 'anon';
   const [prevStudentUserKey, setPrevStudentUserKey] = useState(studentUserKey);
@@ -101,9 +104,7 @@ export function useStudentClassrooms({ currentUser, socket }) {
   useEffect(() => {
     let active = true;
     Promise.resolve().then(() => fetchEnrolledClassrooms()).finally(() => {
-      setTimeout(() => {
-        if (active) setLoadingClassrooms(false);
-      }, 350);
+      if (active) setLoadingClassrooms(false);
     });
     return () => { active = false; };
   }, [fetchEnrolledClassrooms]);
@@ -114,13 +115,7 @@ export function useStudentClassrooms({ currentUser, socket }) {
       const detail = e.detail;
       if (!detail || !detail.theme) return;
       setClassrooms(prev => prev.map(c => {
-        const matches =
-          (c.id != null && String(detail.classroomId) === String(c.id)) ||
-          (c.code && detail.code && String(detail.code).toLowerCase() === String(c.code).toLowerCase()) ||
-          (c.section && detail.code && String(detail.code).toLowerCase() === String(c.section).toLowerCase()) ||
-          (c.name && detail.name && String(detail.name).toLowerCase() === String(c.name).toLowerCase()) ||
-          (detail.keys && detail.keys.includes(`verity_classroom_theme_${c.id}`));
-        if (matches) {
+        if (doesClassroomMatchThemeEvent(c, detail)) {
           return { ...c, theme: detail.theme };
         }
         return c;
@@ -270,11 +265,18 @@ export function useStudentClassrooms({ currentUser, socket }) {
       setIsJoining(false);
       setIsModalOpen(false);
       setClassCode('');
+      setJoinSuccessMessage(`Successfully joined "${joined.name || 'classroom'}"!`);
     } catch {
       setIsJoining(false);
       setJoinError('Could not connect to server.');
     }
   }, [classCode, classrooms, currentUser]);
+
+  useEffect(() => {
+    if (!joinSuccessMessage) return;
+    const t = setTimeout(() => setJoinSuccessMessage(''), 3500);
+    return () => clearTimeout(t);
+  }, [joinSuccessMessage]);
 
   const activeClassrooms = useMemo(() => {
     return sortClassroomsAlphabetically(classrooms.filter(c => !c.archived));
@@ -302,6 +304,8 @@ export function useStudentClassrooms({ currentUser, socket }) {
     joinError,
     setJoinError,
     isJoining,
+    joinSuccessMessage,
+    setJoinSuccessMessage,
     handleJoinClass,
   };
 }

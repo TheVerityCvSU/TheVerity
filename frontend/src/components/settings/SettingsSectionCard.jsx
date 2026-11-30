@@ -1,6 +1,7 @@
 import { Moon, Sun, CheckCircle2 } from 'lucide-react';
 import ProfilePictureChanger from './ProfilePictureChanger';
 import CheckUpdateField from './CheckUpdateField';
+import LowSpecSelector from './LowSpecSelector';
 import { styles } from '../../pages/settingsStyles';
 
 export default function SettingsSectionCard({
@@ -120,6 +121,10 @@ export default function SettingsSectionCard({
                 </button>
               </div>
             );
+          }
+
+          if (f.type === 'low_spec_toggle') {
+            return <LowSpecSelector key={f.label} isDark={isDark} />;
           }
 
           if (f.type === 'toggle') {

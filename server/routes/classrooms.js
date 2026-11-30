@@ -376,7 +376,10 @@ function registerClassroomRoutes(app, { db, io, authMiddleware, classroomHelpers
             const cwRows = await db.all('SELECT id FROM classwork WHERE classroom_id = ?', id).catch(() => []);
             const annRows = await db.all('SELECT id FROM announcements WHERE classroom_id = ?', id).catch(() => []);
             const enrRows = await db.all('SELECT student_email FROM enrollments WHERE classroom_id = ?', id).catch(() => []);
+            const subRows = await db.all('SELECT assignment_id, student_name FROM submissions WHERE assignment_id IN (SELECT id FROM classwork WHERE classroom_id = ?)', id).catch(() => []);
+            const gradeRows = await db.all('SELECT assignment_id, student_id FROM grades WHERE assignment_id IN (SELECT id FROM classwork WHERE classroom_id = ?)', id).catch(() => []);
 
+            await db.run('DELETE FROM proctor_logs WHERE CAST(classroom_id AS TEXT) = ? OR assignment_id IN (SELECT id FROM classwork WHERE classroom_id = ?)', String(id), id).catch(() => { });
             await db.run('DELETE FROM submissions WHERE assignment_id IN (SELECT id FROM classwork WHERE classroom_id = ?)', id).catch(() => { });
             await db.run('DELETE FROM grades WHERE assignment_id IN (SELECT id FROM classwork WHERE classroom_id = ?)', id).catch(() => { });
             await db.run('DELETE FROM classwork WHERE classroom_id = ?', id).catch(() => { });
@@ -384,6 +387,16 @@ function registerClassroomRoutes(app, { db, io, authMiddleware, classroomHelpers
             await db.run('DELETE FROM announcements WHERE classroom_id = ?', id).catch(() => { });
             await db.run('DELETE FROM classrooms WHERE id = ?', id);
 
+            for (const sb of (subRows || [])) {
+                if (sb?.assignment_id != null && sb?.student_name) {
+                    await db.recordSyncDeletion('submissions', `${sb.assignment_id}_${String(sb.student_name).trim().toLowerCase()}`);
+                }
+            }
+            for (const gr of (gradeRows || [])) {
+                if (gr?.assignment_id != null && gr?.student_id != null) {
+                    await db.recordSyncDeletion('grades', `${gr.assignment_id}_${String(gr.student_id).trim().toLowerCase()}`);
+                }
+            }
             for (const cw of (cwRows || [])) await db.recordSyncDeletion('classwork', String(cw.id));
             for (const ann of (annRows || [])) await db.recordSyncDeletion('announcements', String(ann.id));
             for (const en of (enrRows || [])) {

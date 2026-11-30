@@ -2,12 +2,16 @@ const { app, BrowserWindow, Menu, globalShortcut, ipcMain, shell, session, proto
 const path = require('path');
 const fs = require('fs');
 const os = require('os');
+const crypto = require('crypto');
 const { pathToFileURL } = require('url');
 const { fork, spawn } = require('child_process');
 const { initLocalDb, localDbAPI } = require('./local-db.cjs');
 const { initStartupVmDetection, getVmStatus, getCachedVmStatusSync } = require('./vm-detect.cjs');
 const { initLanClient, getDiscoveredServer, setDiscoveredServer, verifyHttpServer, resolveLanHostUrl, runDiscoveryScan, stopLanClient } = require('./lan-client.cjs');
 const { isAllowedExternalUrl, isAllowedGoogleAuthUrl, isAuthorizedIpcSender, registerAuthorizedIpcHandlers, resolveSafeDistFile } = require('./security-utils.cjs');
+const { configureElectronPerformance, getLowSpecProfile, writeLowSpecPreference, getServerForkOptions } = require('./perf-config.cjs');
+
+const LOCAL_COMPILER_SECRET = crypto.randomBytes(32).toString('hex');
 
 // Persistent diagnostic and startup logging
 const logFile = path.join(os.tmpdir(), 'the-verity-startup.log');
@@ -72,16 +76,15 @@ app.on('second-instance', () => {
   }
 });
 
-// Hardware acceleration and GPU compatibility switches for Windows 11 and diverse laptop GPUs
-app.commandLine.appendSwitch('disable-gpu-sandbox');
-app.commandLine.appendSwitch('disable-features', 'CalculateNativeWinOcclusion');
-
 const CHROME_USER_AGENT = 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/133.0.0.0 Safari/537.36';
 app.name = 'The Verity';
 if (process.platform === 'win32') {
   app.setAppUserModelId('com.verity.app');
 }
 app.userAgentFallback = CHROME_USER_AGENT;
+
+// Hardware acceleration, GPU compatibility, and low-spec memory/CPU tuning
+const lowSpecProfile = configureElectronPerformance(app, logStartup);
 
 let mainWindow;
 let splashWindow = null;
@@ -218,15 +221,19 @@ function startServer() {
     }
 
     const isHostMode = process.argv.includes('--host') || process.env.IS_LAN_HOST === 'true';
+    const forkPerf = getServerForkOptions(lowSpecProfile);
     logStartup(`[main] Forking server process: ${serverPath} (isHostMode: ${isHostMode})`);
     serverProcess = fork(serverPath, [], {
+      execArgv: forkPerf.execArgv,
       env: {
         ...process.env,
         ...parsedEnv,
+        ...forkPerf.envOverrides,
         DATA_DIR: dataDir,
         NODE_ENV: 'production',
         APP_VERSION: app.getVersion(),
-        IS_LAN_HOST: isHostMode ? 'true' : 'false'
+        IS_LAN_HOST: isHostMode ? 'true' : 'false',
+        VERITY_LOCAL_COMPILER_SECRET: LOCAL_COMPILER_SECRET
       },
       silent: true,
     });
@@ -846,6 +853,9 @@ ipcMain.on('close-google-auth', (event) => {
 
 // Local SQLite storage, Google auth status, and LAN discovery IPC handlers
 registerAuthorizedIpcHandlers(ipcMain, [
+  ['get-local-compiler-secret', () => LOCAL_COMPILER_SECRET, ''],
+  ['get-low-spec-profile', () => getLowSpecProfile(app), { preference: 'auto', autoDetected: false, effectiveLowSpec: false }],
+  ['set-low-spec-preference', (_, mode) => writeLowSpecPreference(app, mode), { preference: 'auto', autoDetected: false, effectiveLowSpec: false }],
   ['check-google-auth-status', () => !!(googleAuthWindow && !googleAuthWindow.isDestroyed()), false],
   ['local-db:saveDraft', (_, assignmentId, studentId, code, history) => localDbAPI.saveDraft(assignmentId, studentId, code, history), false],
   ['local-db:getDraft', (_, assignmentId, studentId) => localDbAPI.getDraft(assignmentId, studentId), null],

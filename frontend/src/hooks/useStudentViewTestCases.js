@@ -132,6 +132,7 @@ export function useStudentViewTestCases({
       code: runCode,
       testCases: [caseToRun],
       token,
+      ...(targetSocket?._localCompilerSecret ? { localCompilerSecret: targetSocket._localCompilerSecret } : {}),
       user: currentUser
     });
   };
@@ -178,6 +179,7 @@ export function useStudentViewTestCases({
       code: runCode,
       testCases,
       token,
+      ...(targetSocket?._localCompilerSecret ? { localCompilerSecret: targetSocket._localCompilerSecret } : {}),
       user: currentUser
     });
   };

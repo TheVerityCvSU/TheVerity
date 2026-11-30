@@ -103,6 +103,7 @@ export default function StudentViewWarningDrawer({
               );
               const text = isCrash ? 'System Crash' : log.message;
               const textColor = isCrash ? '#dc2626' : log.color || '#ef4444';
+              const displayTime = String(log.time || '').replace(/^(\d{1,2}:\d{2}):\d{2}(\s*[AP]M)?$/i, '$1$2');
               return (
                 <div key={log.id || `log_${idx}_${log.time || ''}`} style={{ ...styles.logRow, fontSize: '0.88rem', marginBottom: '8px' }}>
                   <span
@@ -126,7 +127,7 @@ export default function StudentViewWarningDrawer({
                       whiteSpace: 'nowrap'
                     }}
                   >
-                    {log.time}
+                    {displayTime}
                   </span>
                 </div>
               );

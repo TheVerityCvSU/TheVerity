@@ -79,6 +79,10 @@ export default function BulkActionModal({
               maxWidth: '440px',
               width: '100%',
               textAlign: 'left',
+              maxHeight: '90vh',
+              display: 'flex',
+              flexDirection: 'column',
+              overflowY: 'auto',
               boxShadow: isDark
                 ? '0 25px 50px -12px rgba(0, 0, 0, 0.7)'
                 : '0 20px 40px -10px rgba(0, 0, 0, 0.12)',
@@ -149,16 +153,30 @@ export default function BulkActionModal({
             >
               {modalAction === 'reset' ? (
                 <>
-                  <p style={{ margin: '0 0 12px 0' }}>
+                  <p style={{ margin: '0 0 8px 0' }}>
                     Enter a new password for{' '}
-                    <span
-                      className="font-semibold"
-                      style={{ fontWeight: 600, color: isDark ? '#60A5FA' : '#2563EB' }}
-                    >
-                      {selectedDisplayNames}
+                    <span style={{ fontWeight: 700, color: isDark ? '#60A5FA' : '#2563EB' }}>
+                      {selectedList.length} selected user{selectedList.length === 1 ? '' : 's'}
                     </span>
                     :
                   </p>
+                  <div
+                    style={{
+                      maxHeight: '96px',
+                      overflowY: 'auto',
+                      padding: '8px 12px',
+                      borderRadius: '10px',
+                      marginBottom: '12px',
+                      backgroundColor: isDark ? '#262628' : '#F8FAFC',
+                      border: isDark ? '1px solid #3A3A3C' : '1px solid #E2E8F0',
+                      fontSize: '0.82rem',
+                      fontWeight: 600,
+                      color: isDark ? '#93C5FD' : '#2563EB',
+                      lineHeight: 1.5
+                    }}
+                  >
+                    {selectedDisplayNames}
+                  </div>
                   <div style={{ position: 'relative' }}>
                     <input
                       type={showBulkPassword ? 'text' : 'password'}
@@ -208,29 +226,35 @@ export default function BulkActionModal({
                   <PasswordRequirements password={newPassword} policies={policies} />
                 </>
               ) : (
-                <p style={{ margin: 0 }}>
-                  Are you sure you want to {modalAction === 'suspend' ? 'suspend' : 'permanently delete'}{' '}
-                  <span
-                    className="font-semibold"
+                <>
+                  <p style={{ margin: '0 0 8px 0' }}>
+                    {modalAction === 'suspend'
+                      ? `Suspend ${selectedList.length} selected account(s)?`
+                      : `Choose what to do with ${selectedList.length} selected account(s):`}
+                  </p>
+                  <div
                     style={{
+                      maxHeight: '96px',
+                      overflowY: 'auto',
+                      padding: '8px 12px',
+                      borderRadius: '10px',
+                      marginBottom: '10px',
+                      backgroundColor: isDark ? '#262628' : '#F8FAFC',
+                      border: isDark ? '1px solid #3A3A3C' : '1px solid #E2E8F0',
+                      fontSize: '0.82rem',
                       fontWeight: 600,
-                      color:
-                        modalAction === 'delete'
-                          ? isDark
-                            ? '#F87171'
-                            : '#DC2626'
-                          : isDark
-                          ? '#FBBF24'
-                          : '#D97706'
+                      color: modalAction === 'delete' ? (isDark ? '#FCA5A5' : '#DC2626') : (isDark ? '#FDE68A' : '#D97706'),
+                      lineHeight: 1.5
                     }}
                   >
                     {selectedDisplayNames}
-                  </span>
-                  ?{' '}
-                  {modalAction === 'delete'
-                    ? 'This action cannot be undone.'
-                    : 'The affected user(s) will lose access until reactivated.'}
-                </p>
+                  </div>
+                  <p style={{ margin: 0, fontSize: '0.82rem', color: isDark ? '#9CA3AF' : '#6B7280' }}>
+                    {modalAction === 'delete'
+                      ? 'Deactivate suspends login while keeping records. Delete Permanently wipes the user, enrollments, submissions, grades, and avatar.'
+                      : 'The affected user(s) will lose access until reactivated.'}
+                  </p>
+                </>
               )}
             </div>
 
@@ -287,10 +311,31 @@ export default function BulkActionModal({
               >
                 Cancel
               </button>
+              {modalAction === 'delete' && (
+                <button
+                  type="button"
+                  disabled={bulkLoading}
+                  onClick={() => onConfirm('suspend')}
+                  style={{
+                    padding: '9px 16px',
+                    borderRadius: '10px',
+                    border: 'none',
+                    backgroundColor: '#D97706',
+                    color: '#FFFFFF',
+                    fontWeight: '600',
+                    fontSize: '0.86rem',
+                    cursor: bulkLoading ? 'not-allowed' : 'pointer',
+                    opacity: bulkLoading ? 0.7 : 1,
+                    transition: 'all 0.15s ease'
+                  }}
+                >
+                  Deactivate (Suspend)
+                </button>
+              )}
               <button
                 type="button"
                 disabled={bulkLoading}
-                onClick={onConfirm}
+                onClick={() => onConfirm(modalAction)}
                 style={{
                   padding: '9px 20px',
                   borderRadius: '10px',

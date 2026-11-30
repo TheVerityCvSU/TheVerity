@@ -9,7 +9,10 @@ const SERVER_PRESERVED_KEYS = new Set([
   'verity_cloud_url',
   'verity_preferred_mode',
   'verity_dark_mode',
+  'verity_low_spec_mode',
   'verity_saved_email',
+  'verity_saved_account_email',
+  'verity_remember_account',
   'verity_clear_storage_on_logout'
 ]);
 

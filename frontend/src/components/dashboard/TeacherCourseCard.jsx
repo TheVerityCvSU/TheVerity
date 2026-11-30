@@ -3,6 +3,7 @@ import { MoreVertical, Copy, Check, Archive } from 'lucide-react';
 import { motion } from 'framer-motion';
 import { useDarkMode } from '../../hooks/useDarkMode';
 import { getClassroomTheme } from '../../data/classroomTheme';
+import { resolveMediaUrl } from '../../utils/mediaUrl';
 import { isClassroomArchived } from '../../utils/classroomList';
 import ClassroomBannerIllustration from '../ClassroomBannerIllustration';
 import { cardThemes } from '../../data/teacherDashboardConstants';
@@ -57,9 +58,10 @@ export default function TeacherCourseCard({
     return () => document.removeEventListener('pointerdown', handleDocClick);
   }, [menuOpen]);
 
-  const bgStyle = classTheme?.customImageUrl
+  const bannerImgUrl = classTheme?.customImageUrl ? resolveMediaUrl(classTheme.customImageUrl) : '';
+  const bgStyle = bannerImgUrl
     ? {
-        background: `linear-gradient(to right, rgba(15, 23, 42, 0.88) 0%, rgba(15, 23, 42, 0.5) 50%, rgba(15, 23, 42, 0.25) 100%), url(${classTheme.customImageUrl})`,
+        background: `linear-gradient(to right, rgba(15, 23, 42, 0.88) 0%, rgba(15, 23, 42, 0.5) 50%, rgba(15, 23, 42, 0.25) 100%), url(${bannerImgUrl})`,
         backgroundSize: 'cover',
         backgroundPosition: 'center',
       }

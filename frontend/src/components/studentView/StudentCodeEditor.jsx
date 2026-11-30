@@ -2,6 +2,8 @@ import { useRef, useEffect } from 'react';
 import '../../utils/monaco/monacoConfig.js';
 import Editor from '@monaco-editor/react';
 import { registerMonacoSnippets } from '../../utils/monaco/registerMonacoSnippets';
+import { getPerformanceMonacoOverrides } from '../../utils/monaco/compilerMonacoOptions';
+import { useLowSpecMode } from '../../hooks/useLowSpecMode';
 import { studentViewStyles as styles } from '../../utils/studentViewStyles';
 
 const normalize = (text) => (text || '').replace(/\s+/g, '');
@@ -41,14 +43,31 @@ export default function StudentCodeEditor({
   isResizingTerminal,
   handleDividerMouseDown
 }) {
+  const { isLowSpec } = useLowSpecMode();
   const strictClipboardRef = useRef(strictClipboardBlocking);
   useEffect(() => {
     strictClipboardRef.current = strictClipboardBlocking;
   }, [strictClipboardBlocking]);
 
+  const addProctorLogRef = useRef(addProctorLog);
+  useEffect(() => {
+    addProctorLogRef.current = addProctorLog;
+  }, [addProctorLog]);
+
+  const submittedRef = useRef(submitted);
+  useEffect(() => {
+    submittedRef.current = submitted;
+  }, [submitted]);
+
+  const handleSaveCodeRef = useRef(handleSaveCode);
+  useEffect(() => {
+    handleSaveCodeRef.current = handleSaveCode;
+  }, [handleSaveCode]);
+
   const typingTimeoutRef = useRef(null);
   const lastTypingEmitRef = useRef(0);
   const pendingTypingPayloadRef = useRef(null);
+  const lastLoggedPasteRef = useRef(0);
 
   useEffect(() => {
     if (submitted && typingTimeoutRef.current) {
@@ -86,8 +105,8 @@ export default function StudentCodeEditor({
 
     if (monaco) {
       editor.addCommand(monaco.KeyMod.CtrlCmd | monaco.KeyCode.KeyS, () => {
-        if (!submitted && typeof handleSaveCode === 'function') {
-          handleSaveCode();
+        if (!submittedRef.current && typeof handleSaveCodeRef.current === 'function') {
+          handleSaveCodeRef.current();
         }
       });
     }
@@ -110,24 +129,34 @@ export default function StudentCodeEditor({
       editorDom.addEventListener('cut', captureInternalCopy, true);
 
       const handleEditorDomPaste = (e) => {
-        if (submitted) {
+        if (submittedRef.current) {
           e.preventDefault();
           e.stopPropagation();
           e.stopImmediatePropagation();
           return false;
         }
-        if (strictClipboardRef.current === false) return;
-        const pastedText = e.clipboardData?.getData('text/plain') || '';
+        const pastedText = e.clipboardData?.getData('text/plain') || e.clipboardData?.getData('text') || '';
         const key = normalize(pastedText);
         if (!key) return;
 
         if (copiedInternallyRef.current && copiedInternallyRef.current.has(key)) return;
 
+        if (strictClipboardRef.current === false) {
+          lastLoggedPasteRef.current = Date.now();
+          if (typeof addProctorLogRef.current === 'function') {
+            addProctorLogRef.current('External Paste Detected (Clipboard Blocking Off)', '#f59e0b');
+          }
+          return;
+        }
+
         e.preventDefault();
         e.stopPropagation();
         e.stopImmediatePropagation();
 
-        if (typeof addProctorLog === 'function') addProctorLog('Strict Clipboard: External Paste Blocked', '#ef4444');
+        lastLoggedPasteRef.current = Date.now();
+        if (typeof addProctorLogRef.current === 'function') {
+          addProctorLogRef.current('Strict Clipboard: External Paste Blocked', '#ef4444');
+        }
         if (window.electronAPI?.clearClipboard) {
           window.electronAPI.clearClipboard().catch(() => { });
         }
@@ -136,37 +165,58 @@ export default function StudentCodeEditor({
       editorDom.addEventListener('paste', handleEditorDomPaste, true);
 
       const handleEditorDrop = (e) => {
-        if (strictClipboardRef.current === false) return;
-        const droppedText = e.dataTransfer?.getData('text/plain') || '';
+        const droppedText = e.dataTransfer?.getData('text/plain') || e.dataTransfer?.getData('text') || '';
         const key = normalize(droppedText);
         if (key && copiedInternallyRef.current && !copiedInternallyRef.current.has(key)) {
+          if (strictClipboardRef.current === false) {
+            if (typeof addProctorLogRef.current === 'function') {
+              addProctorLogRef.current('External Drop Detected (Clipboard Blocking Off)', '#f59e0b');
+            }
+            return;
+          }
           e.preventDefault();
           e.stopPropagation();
           e.stopImmediatePropagation();
-          if (typeof addProctorLog === 'function') addProctorLog('Strict Clipboard: External Drop Blocked', '#ef4444');
+          if (typeof addProctorLogRef.current === 'function') {
+            addProctorLogRef.current('Strict Clipboard: External Drop Blocked', '#ef4444');
+          }
           return false;
         }
       };
       editorDom.addEventListener('drop', handleEditorDrop, true);
       editorDom.addEventListener('dragover', (e) => {
-        if (submitted) e.preventDefault();
+        if (submittedRef.current) e.preventDefault();
       }, true);
     }
 
     editor.onDidPaste((e) => {
-      if (submitted) {
+      if (submittedRef.current) {
         editor.trigger('keyboard', 'undo', null);
         return;
       }
-      if (strictClipboardRef.current === false) return;
       const model = editor.getModel();
       if (!model) return;
       const pastedText = model.getValueInRange(e.range);
       const key = normalize(pastedText);
       if (!key || (copiedInternallyRef.current && copiedInternallyRef.current.has(key))) return;
 
+      if (strictClipboardRef.current === false) {
+        if (Date.now() - lastLoggedPasteRef.current > 250) {
+          lastLoggedPasteRef.current = Date.now();
+          if (typeof addProctorLogRef.current === 'function') {
+            addProctorLogRef.current('External Paste Detected (Clipboard Blocking Off)', '#f59e0b');
+          }
+        }
+        return;
+      }
+
       editor.trigger('keyboard', 'undo', null);
-      if (typeof addProctorLog === 'function') addProctorLog('Strict Clipboard: External Paste Blocked', '#ef4444');
+      if (Date.now() - lastLoggedPasteRef.current > 250) {
+        lastLoggedPasteRef.current = Date.now();
+        if (typeof addProctorLogRef.current === 'function') {
+          addProctorLogRef.current('Strict Clipboard: External Paste Blocked', '#ef4444');
+        }
+      }
       if (window.electronAPI?.clearClipboard) {
         window.electronAPI.clearClipboard().catch(() => { });
       }
@@ -258,6 +308,7 @@ export default function StudentCodeEditor({
           options={{
             fontSize: editorFontSize,
             minimap: { enabled: false },
+            ...getPerformanceMonacoOverrides(isLowSpec),
             readOnly: submitted,
             domReadOnly: submitted,
             readOnlyMessage: { value: 'Work submitted — editing is disabled.' },

@@ -654,8 +654,8 @@ test('security hardening: blocks google_sso_user takeover, wildcard login, numer
     });
     assert.equal(renameCollision.status, 409);
 
-    // 7. POST /login rate-limits repeated failed attempts
-    for (let i = 0; i < 8; i++) {
+    // 7. POST /login rate-limits repeated failed attempts after 5 tries (10-minute lockout)
+    for (let i = 0; i < 5; i++) {
       const failRes = await fetch(`${baseUrl}/login`, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
@@ -669,6 +669,97 @@ test('security hardening: blocks google_sso_user takeover, wildcard login, numer
       body: JSON.stringify({ email: 'active@cvsu.edu.ph', password: 'WrongPassword!' }),
     });
     assert.equal(rateLimitedRes.status, 429);
+    const rateLimitedBody = await rateLimitedRes.json();
+    assert.match(rateLimitedBody.message, /10 minute/);
+
+    // 7b. Inactive (Admin-suspended) users are rejected on /login and authenticateToken
+    const { hashPassword } = require('../utils/passwordHash');
+    await db.run(
+      'INSERT OR REPLACE INTO users (id, name, email, password, role, status) VALUES (?, ?, ?, ?, ?, ?)',
+      9104, 'Inactive Student', 'inactive@cvsu.edu.ph', hashPassword('Secret123!'), 'Student', 'Inactive'
+    );
+    const inactiveLogin = await fetch(`${baseUrl}/login`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ email: 'inactive@cvsu.edu.ph', password: 'Secret123!' }),
+    });
+    assert.equal(inactiveLogin.status, 403);
+    const inactiveToken = jwt.sign(
+      { id: 9104, email: 'inactive@cvsu.edu.ph', role: 'Student', name: 'Inactive Student' },
+      process.env.JWT_SECRET,
+      { expiresIn: '1h' }
+    );
+    const inactiveMe = await fetch(`${baseUrl}/users/profile`, {
+      headers: { Authorization: `Bearer ${inactiveToken}` },
+    });
+    assert.equal(inactiveMe.status, 403);
+
+    // 7c. Admin IP whitelist rejects private IPs when ADMIN_ALLOWED_IPS is explicitly configured
+    const { createAuthMiddleware } = require('../middleware/authMiddleware');
+    const { isIpWhitelisted } = createAuthMiddleware({ JWT_SECRET: process.env.JWT_SECRET });
+    const prevAllowedIps = process.env.ADMIN_ALLOWED_IPS;
+    process.env.ADMIN_ALLOWED_IPS = '"103.183.193.162"';
+    assert.equal(isIpWhitelisted('103.183.193.162'), true);
+    assert.equal(isIpWhitelisted('::ffff:103.183.193.162'), true);
+    assert.equal(isIpWhitelisted('192.168.18.156'), false);
+    assert.equal(isIpWhitelisted('192.168.8.115'), false);
+    if (prevAllowedIps === undefined) delete process.env.ADMIN_ALLOWED_IPS;
+    else process.env.ADMIN_ALLOWED_IPS = prevAllowedIps;
+
+    // 7d. Proctor logs persist with classroom_id='none', /proctor-logs/:id/self isolates per student, and DELETE /users/:email purges records
+    await db.run(
+      'INSERT OR REPLACE INTO classwork (id, classroom_id, title, description, dueDate, type) VALUES (?, ?, ?, ?, ?, ?)',
+      9901, 910999, 'Proctor Test', '{}', '', 'Activity'
+    );
+    await db.run(
+      'INSERT INTO proctor_session_logs (classroom_id, assignment_id, student_id, student_name, action, message, time, color) VALUES (?, ?, ?, ?, ?, ?, ?, ?)',
+      'none', '9901', '9103', 'Active Student', 'Strict Clipboard: External Paste Blocked', 'Strict Clipboard: External Paste Blocked', '2:15 PM', '#ef4444'
+    );
+    await db.run(
+      'INSERT INTO proctor_session_logs (classroom_id, assignment_id, student_id, student_name, action, message, time, color) VALUES (?, ?, ?, ?, ?, ?, ?, ?)',
+      'none', '9901', '9104', 'Inactive Student', 'Alt Tab', 'Alt Tab', '2:16 PM', '#eab308'
+    );
+    const selfLogsRes = await fetch(`${baseUrl}/proctor-logs/9901/self?classroomId=910999`, {
+      headers: { Authorization: `Bearer ${studentToken}` },
+    });
+    assert.equal(selfLogsRes.status, 200);
+    const selfLogsBody = await selfLogsRes.json();
+    assert.equal(selfLogsBody.logs.length, 1);
+    assert.equal(selfLogsBody.logs[0].student_id, '9103');
+
+    const teacherToken = jwt.sign(
+      { id: 9101, email: 'gteacher@cvsu.edu.ph', role: 'Teacher', name: 'Google Teacher' },
+      process.env.JWT_SECRET,
+      { expiresIn: '5m' }
+    );
+    const teacherLogsRes = await fetch(`${baseUrl}/proctor-logs/9901?classroomId=910999`, {
+      headers: { Authorization: `Bearer ${teacherToken}` },
+    });
+    assert.equal(teacherLogsRes.status, 200);
+    const teacherLogsBody = await teacherLogsRes.json();
+    assert.equal(teacherLogsBody.logs.length, 2);
+
+    const adminRow = await db.get('SELECT id, email, name FROM admin_users LIMIT 1');
+    const adminToken = jwt.sign(
+      { id: adminRow.id, email: adminRow.email, role: 'Admin', name: adminRow.name },
+      process.env.JWT_SECRET,
+      { expiresIn: '5m' }
+    );
+    await db.run(
+      'INSERT OR REPLACE INTO users (id, name, email, password, role, status) VALUES (?, ?, ?, ?, ?, ?)',
+      9105, 'Purge Me', 'purgeme@cvsu.edu.ph', hashPassword('Secret123!'), 'Student', 'Active'
+    );
+    await db.run(
+      'INSERT INTO enrollments (classroom_id, student_id, student_name, student_email) VALUES (?, ?, ?, ?)',
+      910999, 9105, 'Purge Me', 'purgeme@cvsu.edu.ph'
+    );
+    const delUserRes = await fetch(`${baseUrl}/users/${encodeURIComponent('purgeme@cvsu.edu.ph')}`, {
+      method: 'DELETE',
+      headers: { Authorization: `Bearer ${adminToken}` },
+    });
+    assert.equal(delUserRes.status, 200);
+    assert.equal(await db.get('SELECT id FROM users WHERE email = ?', 'purgeme@cvsu.edu.ph'), undefined);
+    assert.equal(await db.get('SELECT id FROM enrollments WHERE student_email = ?', 'purgeme@cvsu.edu.ph'), undefined);
 
     // 8. Socket.IO rejects suspended JWT & does not leak admin_security_alert to anonymous sockets
     const { io: ioc } = require('socket.io-client');
@@ -698,6 +789,67 @@ test('security hardening: blocks google_sso_user takeover, wildcard login, numer
         }).catch(() => {});
       });
     });
+
+    // 8b. Loopback localCompilerSecret authorizes compilation even when an online-signed/unsynced JWT is present, while still blocking Suspended users
+    const prevLocalSecret = process.env.VERITY_LOCAL_COMPILER_SECRET;
+    process.env.VERITY_LOCAL_COMPILER_SECRET = 'p3_test_local_secret_12345';
+    const unsyncedCloudToken = jwt.sign(
+      { id: 99999, email: 'cloudonly@cvsu.edu.ph', role: 'Student', name: 'Cloud Only Student' },
+      process.env.JWT_SECRET,
+      { expiresIn: '5m' }
+    );
+    try {
+      await new Promise((resolve, reject) => {
+        const suspLocalSock = ioc(baseUrl, {
+          transports: ['websocket'],
+          auth: { token: suspendedToken, localCompilerSecret: 'p3_test_local_secret_12345' },
+        });
+        const timer = setTimeout(() => {
+          suspLocalSock.disconnect();
+          reject(new Error('Timed out waiting for Suspended user localCompilerSecret rejection'));
+        }, 2000);
+        suspLocalSock.on('terminal_output', (chunk) => {
+          if (/Authentication required to execute code/i.test(String(chunk))) {
+            clearTimeout(timer);
+            suspLocalSock.disconnect();
+            resolve();
+          }
+        });
+        suspLocalSock.on('connect', () => {
+          suspLocalSock.emit('compile_code', { code: 'Console.WriteLine(1);', language: 'csharp', token: suspendedToken, localCompilerSecret: 'p3_test_local_secret_12345' });
+        });
+      });
+
+      await new Promise((resolve, reject) => {
+        const cloudLocalSock = ioc(baseUrl, {
+          transports: ['websocket'],
+          auth: { token: unsyncedCloudToken, localCompilerSecret: 'p3_test_local_secret_12345' },
+        });
+        let sawAuthError = false;
+        const timer = setTimeout(() => {
+          cloudLocalSock.disconnect();
+          reject(new Error('Timed out waiting for unsynced online token with valid localCompilerSecret response'));
+        }, 2000);
+        cloudLocalSock.on('terminal_output', (chunk) => {
+          const msg = String(chunk);
+          if (/Authentication required to execute code/i.test(msg)) {
+            sawAuthError = true;
+          }
+          if (/Unsupported language/i.test(msg)) {
+            clearTimeout(timer);
+            cloudLocalSock.disconnect();
+            if (sawAuthError) return reject(new Error('Unsynced online token with valid localCompilerSecret was rejected'));
+            resolve();
+          }
+        });
+        cloudLocalSock.on('connect', () => {
+          cloudLocalSock.emit('compile_code', { code: 'print(1)', language: 'python', token: unsyncedCloudToken, localCompilerSecret: 'p3_test_local_secret_12345' });
+        });
+      });
+    } finally {
+      if (prevLocalSecret === undefined) delete process.env.VERITY_LOCAL_COMPILER_SECRET;
+      else process.env.VERITY_LOCAL_COMPILER_SECRET = prevLocalSecret;
+    }
 
     // 9. POST /upload-raw rejects oversized Content-Length (> 200 MB)
     await new Promise((resolve, reject) => {

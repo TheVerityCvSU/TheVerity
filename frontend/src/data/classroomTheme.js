@@ -13,17 +13,24 @@ export const getThemeStorageKeys = (classroom) => {
 
   if (classroom.id !== undefined && classroom.id !== null) {
     keys.push(`verity_classroom_theme_${classroom.id}`);
-  }
-  if (classroom.code) {
+  } else if (classroom.code) {
     keys.push(`verity_classroom_theme_code_${String(classroom.code).trim().toLowerCase()}`);
   }
-  if (classroom.section) {
-    keys.push(`verity_classroom_theme_code_${String(classroom.section).trim().toLowerCase()}`);
-  }
-  if (classroom.name) {
-    keys.push(`verity_classroom_theme_name_${String(classroom.name).trim().toLowerCase()}`);
-  }
   return keys;
+};
+
+export const doesClassroomMatchThemeEvent = (classroom, detail) => {
+  if (!classroom || !detail) return false;
+  if (classroom.id != null && detail.classroomId != null) {
+    return String(classroom.id) === String(detail.classroomId);
+  }
+  if (classroom.code && detail.code) {
+    return String(classroom.code).trim().toLowerCase() === String(detail.code).trim().toLowerCase();
+  }
+  if (classroom.id != null && Array.isArray(detail.keys)) {
+    return detail.keys.includes(`verity_classroom_theme_${classroom.id}`);
+  }
+  return false;
 };
 
 /**
@@ -87,12 +94,7 @@ export const applyClassroomThemeLocally = (classroom, theme, { emitWindowEvent =
             if (Array.isArray(arr)) {
               let updatedAny = false;
               const updatedArr = arr.map(c => {
-                if (
-                  (classroom?.id != null && String(c.id) === String(classroom.id)) ||
-                  (classroom?.code && c.code && String(c.code).toLowerCase() === String(classroom.code).toLowerCase()) ||
-                  (classroom?.section && c.section && String(c.section).toLowerCase() === String(classroom.section).toLowerCase()) ||
-                  (classroom?.name && c.name && String(c.name).toLowerCase() === String(classroom.name).toLowerCase())
-                ) {
+                if (doesClassroomMatchThemeEvent(c, { classroomId: classroom?.id, code: classroom?.code, keys })) {
                   updatedAny = true;
                   return { ...c, theme };
                 }
@@ -134,8 +136,7 @@ export const saveClassroomTheme = (classroom, theme, socket = null, { persist = 
 
   const detailPayload = {
     classroomId: classroom?.id,
-    code: classroom?.code || classroom?.section,
-    name: classroom?.name,
+    code: classroom?.code || '',
     theme,
     keys
   };

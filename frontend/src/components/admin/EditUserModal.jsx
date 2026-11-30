@@ -122,7 +122,7 @@ export default function EditUserModal({
                     style={styles.inputPill}
                   >
                     <option>Active</option>
-                    <option>Inactive</option>
+                    <option>Suspended</option>
                     <option>Pending</option>
                   </select>
                 </div>

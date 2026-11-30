@@ -103,7 +103,7 @@ function registerSubmissionRoutes(app, { db, io, IS_RENDER_CLOUD, authMiddleware
                 logs = await db.all(
                     `SELECT * FROM proctor_session_logs 
                      WHERE (assignment_id = ? OR CAST(assignment_id AS TEXT) = ?) 
-                       AND (classroom_id = ? OR CAST(classroom_id AS TEXT) = ? OR classroom_id IS NULL) 
+                       AND (classroom_id = ? OR CAST(classroom_id AS TEXT) = ? OR classroom_id IS NULL OR classroom_id = 'none' OR classroom_id = 'default' OR classroom_id = '') 
                      ORDER BY id ASC`,
                     assignmentId, assignmentId, classroomId, classroomId
                 ).catch(() => []);
@@ -115,6 +115,47 @@ function registerSubmissionRoutes(app, { db, io, IS_RENDER_CLOUD, authMiddleware
                     assignmentId, assignmentId
                 ).catch(() => []);
             }
+            res.status(200).json({ logs: logs || [] });
+        } catch (e) {
+            res.status(500).json({ message: e.message });
+        }
+    });
+
+    app.get('/proctor-logs/:assignmentId/self', authenticateToken, requireRole('Student'), async (req, res) => {
+        try {
+            if (!(await checkAssignmentAccess(req, req.params.assignmentId))) {
+                return res.status(403).json({ message: 'Access denied' });
+            }
+            const assignmentId = String(req.params.assignmentId);
+            const classroomId = req.query.classroomId ? String(req.query.classroomId) : null;
+            const canonical = await resolveCanonicalStudent(req.user);
+            const candidates = Array.from(new Set([
+                req.user?.id != null ? String(req.user.id) : '',
+                req.user?.name,
+                req.user?.email,
+                canonical?.canonicalId != null ? String(canonical.canonicalId) : '',
+                canonical?.canonicalName,
+                ...(Array.isArray(canonical?.aliases) ? canonical.aliases : [])
+            ].filter(Boolean).map(v => String(v).trim().toLowerCase())));
+
+            if (candidates.length === 0) return res.status(200).json({ logs: [] });
+
+            const ph = candidates.map(() => '?').join(', ');
+            const hasCId = classroomId && classroomId !== 'none' && classroomId !== 'undefined' && classroomId !== 'default';
+            const sql = hasCId
+                ? `SELECT * FROM proctor_session_logs
+                   WHERE (assignment_id = ? OR CAST(assignment_id AS TEXT) = ?)
+                     AND (classroom_id = ? OR CAST(classroom_id AS TEXT) = ? OR classroom_id IS NULL OR classroom_id = 'none' OR classroom_id = 'default' OR classroom_id = '')
+                     AND (LOWER(TRIM(student_id)) IN (${ph}) OR LOWER(TRIM(student_name)) IN (${ph}))
+                   ORDER BY id ASC`
+                : `SELECT * FROM proctor_session_logs
+                   WHERE (assignment_id = ? OR CAST(assignment_id AS TEXT) = ?)
+                     AND (LOWER(TRIM(student_id)) IN (${ph}) OR LOWER(TRIM(student_name)) IN (${ph}))
+                   ORDER BY id ASC`;
+            const params = hasCId
+                ? [assignmentId, assignmentId, classroomId, classroomId, ...candidates, ...candidates]
+                : [assignmentId, assignmentId, ...candidates, ...candidates];
+            const logs = await db.all(sql, ...params).catch(() => []);
             res.status(200).json({ logs: logs || [] });
         } catch (e) {
             res.status(500).json({ message: e.message });

@@ -156,6 +156,18 @@ function ensureSyncSchema(localDb) {
                 deleted_at TEXT NOT NULL,
                 PRIMARY KEY (table_name, record_key)
             );
+            CREATE TABLE IF NOT EXISTS proctor_session_logs (
+                id INTEGER PRIMARY KEY AUTOINCREMENT,
+                classroom_id TEXT,
+                assignment_id TEXT,
+                student_id TEXT,
+                student_name TEXT,
+                action TEXT,
+                message TEXT,
+                time TEXT,
+                color TEXT,
+                created_at TEXT DEFAULT CURRENT_TIMESTAMP
+            );
         `);
     } catch (_) { }
 }
@@ -1096,6 +1108,60 @@ async function syncBidirectional(overrides = {}) {
         } catch (settingsErr) {
             syncErrors.push(`system_settings: ${settingsErr.message}`);
             console.warn('[Cloud Sync] System settings sync notice:', settingsErr.message);
+        }
+
+        // ----------------------------------------------------
+        // 9. PROCTOR SESSION LOGS UNION SYNC
+        // ----------------------------------------------------
+        try {
+            const localLogs = activeSqlite.prepare(
+                'SELECT classroom_id, assignment_id, student_id, student_name, action, message, time, color, created_at FROM proctor_session_logs'
+            ).all();
+            const cloudLogsRes = await client.query(
+                'SELECT classroom_id, assignment_id, student_id, student_name, action, message, time, color, created_at FROM proctor_session_logs'
+            );
+            const cloudLogs = cloudLogsRes.rows || [];
+
+            const logKey = (l) => `${l.assignment_id || ''}|${String(l.student_id || l.student_name || '').trim().toLowerCase()}|${String(l.action || '').trim().toLowerCase()}|${String(l.time || '').trim().toLowerCase()}`;
+            const localLogKeys = new Set(localLogs.map(logKey));
+            const cloudLogKeys = new Set(cloudLogs.map(logKey));
+
+            for (const lL of localLogs) {
+                const k = logKey(lL);
+                if (!cloudLogKeys.has(k)) {
+                    await client.query(
+                        `INSERT INTO proctor_session_logs (classroom_id, assignment_id, student_id, student_name, action, message, time, color)
+                         VALUES ($1, $2, $3, $4, $5, $6, $7, $8)`,
+                        [lL.classroom_id || 'none', lL.assignment_id || 'none', lL.student_id || '', lL.student_name || '', lL.action || '', lL.message || '', lL.time || '', lL.color || '#ef4444']
+                    );
+                    cloudLogKeys.add(k);
+                    pushedCount++;
+                }
+            }
+
+            const insLocalLog = activeSqlite.prepare(
+                'INSERT INTO proctor_session_logs (classroom_id, assignment_id, student_id, student_name, action, message, time, color) VALUES (?, ?, ?, ?, ?, ?, ?, ?)'
+            );
+            for (const cL of cloudLogs) {
+                const k = logKey(cL);
+                if (!localLogKeys.has(k)) {
+                    insLocalLog.run(
+                        cL.classroom_id || 'none',
+                        cL.assignment_id || 'none',
+                        cL.student_id || '',
+                        cL.student_name || '',
+                        cL.action || '',
+                        cL.message || '',
+                        cL.time || '',
+                        cL.color || '#ef4444'
+                    );
+                    localLogKeys.add(k);
+                    pulledCount++;
+                }
+            }
+        } catch (logsErr) {
+            syncErrors.push(`proctor_session_logs: ${logsErr.message}`);
+            console.warn('[Cloud Sync] Proctor logs sync notice:', logsErr.message);
         }
 
         lastSyncTime = Date.now();

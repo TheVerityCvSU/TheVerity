@@ -192,6 +192,7 @@ export function useStudentViewCompiler({
       code,
       extraFiles: (extraFiles || []).map((f) => ({ name: f.name + '.cs', code: f.code })),
       token,
+      ...(targetSocket?._localCompilerSecret ? { localCompilerSecret: targetSocket._localCompilerSecret } : {}),
       user: currentUser
     });
   };
@@ -213,6 +214,7 @@ export function useStudentViewCompiler({
     if (submitted) return;
     if (e.key === 'Enter') {
       const targetSocket = getCompilerSocket();
+      if (!targetSocket || !targetSocket.connected) return;
       targetSocket.emit('terminal_input', inputValue);
       const newOutput = output + inputValue + '\n';
       setOutput(newOutput);

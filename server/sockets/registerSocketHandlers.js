@@ -15,6 +15,15 @@ function isValidCloudRelaySecret(providedSecret) {
     return crypto.timingSafeEqual(expectedDigest, providedDigest);
 }
 
+function isValidLocalCompilerSecret(providedSecret) {
+    const expected = (process.env.VERITY_LOCAL_COMPILER_SECRET || '').trim();
+    const provided = typeof providedSecret === 'string' ? providedSecret.trim() : '';
+    if (!expected || !provided) return false;
+    const expectedDigest = crypto.createHash('sha256').update(expected, 'utf8').digest();
+    const providedDigest = crypto.createHash('sha256').update(provided, 'utf8').digest();
+    return crypto.timingSafeEqual(expectedDigest, providedDigest);
+}
+
 /**
  * Registers Socket.IO authentication middleware and real-time compiler, proctoring,
  * live classroom activity, submission, and disconnect handlers.
@@ -61,20 +70,25 @@ function registerSocketHandlers(io, {
         else activeCompilesByUser.set(userKey, cur - 1);
     };
 
-    const isSocketUserActiveInDb = async (verifiedUser) => {
-        if (!verifiedUser) return false;
+    const getSocketUserDbState = async (verifiedUser) => {
+        if (!verifiedUser) return { exists: false, active: false };
         const roleLower = String(verifiedUser.role || '').toLowerCase();
-        const tbl = roleLower === 'admin' ? 'admin_users' : 'users';
+        const tables = roleLower === 'admin' ? ['admin_users', 'users'] : ['users'];
         const lookupEmail = String(verifiedUser.email || '').trim().toLowerCase();
         try {
-            const row = lookupEmail
-                ? await db.get(`SELECT id, status FROM ${tbl} WHERE id = ? OR LOWER(email) = ?`, verifiedUser.id ?? -1, lookupEmail)
-                : await db.get(`SELECT id, status FROM ${tbl} WHERE id = ?`, verifiedUser.id ?? -1);
-            if (!row) return false;
-            const statusLower = String(row.status || 'Active').toLowerCase();
-            return statusLower !== 'disabled' && statusLower !== 'suspended' && statusLower !== 'pending';
+            let row = null;
+            for (const tbl of tables) {
+                row = lookupEmail
+                    ? await db.get(`SELECT id, status FROM ${tbl} WHERE id = ? OR LOWER(email) = ?`, verifiedUser.id ?? -1, lookupEmail)
+                    : await db.get(`SELECT id, status FROM ${tbl} WHERE id = ?`, verifiedUser.id ?? -1);
+                if (row) break;
+            }
+            if (!row) return { exists: false, active: false };
+            const statusLower = String(row.status || 'Active').trim().toLowerCase();
+            const active = statusLower !== 'disabled' && statusLower !== 'suspended' && statusLower !== 'inactive' && statusLower !== 'pending';
+            return { exists: true, active };
         } catch (_) {
-            return true;
+            return { exists: true, active: true };
         }
     };
 
@@ -88,15 +102,25 @@ function registerSocketHandlers(io, {
 
     io.use(async (socket, next) => {
         const token = socket.handshake.auth?.token || socket.handshake.query?.token;
+        let tokenBlockedByStatus = false;
         if (token) {
             const user = verifySessionToken(token);
-            if (user && await isSocketUserActiveInDb(user)) {
-                socket.user = user;
-                joinSocketRoleRooms(socket, user);
+            if (user) {
+                const dbState = await getSocketUserDbState(user);
+                if (dbState.active) {
+                    socket.user = user;
+                    joinSocketRoleRooms(socket, user);
+                } else if (dbState.exists) {
+                    tokenBlockedByStatus = true;
+                }
             }
         }
         if (isValidCloudRelaySecret(socket.handshake.auth?.relaySecret)) {
             socket.isCloudRelay = true;
+        }
+        const remoteIp = socket.handshake?.address || socket.conn?.remoteAddress || '';
+        if (!socket.user && !tokenBlockedByStatus && !IS_RENDER_CLOUD && isLoopbackAddress(remoteIp) && isValidLocalCompilerSecret(socket.handshake.auth?.localCompilerSecret)) {
+            socket.isLocalCompiler = true;
         }
         next();
     });
@@ -153,19 +177,30 @@ function registerSocketHandlers(io, {
 
         let activeProcess = null;
 
-        const authenticateSocket = async (targetSocket, token) => {
+        const authenticateSocket = async (targetSocket, token, localCompilerSecret = null) => {
             if (targetSocket.user) {
                 joinSocketRoleRooms(targetSocket, targetSocket.user);
                 return targetSocket.user;
             }
+            let tokenBlockedByStatus = false;
             if (token && typeof token === 'string') {
                 const verified = verifySessionToken(token);
-                if (verified && await isSocketUserActiveInDb(verified)) {
-                    targetSocket.user = verified;
-                    joinSocketRoleRooms(targetSocket, verified);
-                    targetSocket.emit('authenticated', { user: { id: verified.id, email: verified.email, role: verified.role } });
-                    return targetSocket.user;
+                if (verified) {
+                    const dbState = await getSocketUserDbState(verified);
+                    if (dbState.active) {
+                        targetSocket.user = verified;
+                        joinSocketRoleRooms(targetSocket, verified);
+                        targetSocket.emit('authenticated', { user: { id: verified.id, email: verified.email, role: verified.role } });
+                        return targetSocket.user;
+                    }
+                    if (dbState.exists) {
+                        tokenBlockedByStatus = true;
+                    }
                 }
+            }
+            const remoteIp = targetSocket.handshake?.address || targetSocket.conn?.remoteAddress || '';
+            if (!tokenBlockedByStatus && !IS_RENDER_CLOUD && isLoopbackAddress(remoteIp) && isValidLocalCompilerSecret(localCompilerSecret || targetSocket.handshake?.auth?.localCompilerSecret)) {
+                targetSocket.isLocalCompiler = true;
             }
             return null;
         };
@@ -277,7 +312,7 @@ function registerSocketHandlers(io, {
             try {
                 if (cIdStr && cIdStr !== 'none' && cIdStr !== 'undefined' && cIdStr !== 'default') {
                     dbLogs = await db.all(
-                        `SELECT * FROM proctor_session_logs WHERE (assignment_id = ? OR CAST(assignment_id AS TEXT) = ?) AND (classroom_id = ? OR CAST(classroom_id AS TEXT) = ? OR classroom_id IS NULL) ORDER BY id ASC`,
+                        `SELECT * FROM proctor_session_logs WHERE (assignment_id = ? OR CAST(assignment_id AS TEXT) = ?) AND (classroom_id = ? OR CAST(classroom_id AS TEXT) = ? OR classroom_id IS NULL OR classroom_id = 'none' OR classroom_id = 'default' OR classroom_id = '') ORDER BY id ASC`,
                         aIdStr, aIdStr, cIdStr, cIdStr
                     ).catch(() => []);
                 } else {
@@ -560,8 +595,10 @@ function registerSocketHandlers(io, {
 
         socket.on('compile_code', async (data) => {
             try {
-                if (!socket.user) await authenticateSocket(socket, data?.token || socket.handshake.auth?.token);
-                if (!socket.user) {
+                if (!socket.user && !socket.isLocalCompiler) {
+                    await authenticateSocket(socket, data?.token || socket.handshake.auth?.token, data?.localCompilerSecret);
+                }
+                if (!socket.user && !socket.isLocalCompiler) {
                     socket.emit('terminal_output', 'Error: Authentication required to execute code. Please log in.\n');
                     return socket.emit('process_exit', { code: 1 });
                 }
@@ -666,7 +703,9 @@ function registerSocketHandlers(io, {
         });
 
         socket.on('terminal_input', (input) => {
-            if (activeProcess && activeProcess.stdin) activeProcess.stdin.write(input + '\n');
+            if (activeProcess && activeProcess.stdin && !activeProcess.stdin.destroyed) {
+                activeProcess.stdin.write(String(input ?? '') + '\n');
+            }
         });
 
         socket.on('stop_code', () => {
@@ -685,9 +724,11 @@ function registerSocketHandlers(io, {
         socket.on('run_test_cases', async (data) => {
             let acquiredTestKey = null;
             try {
-                if (!socket.user) await authenticateSocket(socket, data?.token || socket.handshake.auth?.token);
+                if (!socket.user && !socket.isLocalCompiler) {
+                    await authenticateSocket(socket, data?.token || socket.handshake.auth?.token, data?.localCompilerSecret);
+                }
                 const { code, extraFiles = [], testCases = [], language } = data || {};
-                if (!socket.user) {
+                if (!socket.user && !socket.isLocalCompiler) {
                     return socket.emit('test_cases_results', {
                         results: (testCases || []).map(tc => ({
                             id: tc.id, status: 'error', passed: false, actualOutput: '',
@@ -1010,10 +1051,23 @@ function registerSocketHandlers(io, {
             const existing = activeStudents[studentKey] || {};
             const existingLogs = Array.isArray(existing.logs) ? existing.logs : [];
             let mergedLogs = existingLogs;
-            const hasIncomingLogs = Array.isArray(data.logs) && data.logs.length > 0;
+            const isNewOrSwitched = !existing.studentId || existing.classroomId !== classroomId || existing.assignmentId !== assignmentId;
+            let dbPriorLogs = [];
+            if ((isExplicitEnter || isNewOrSwitched) && existingLogs.length === 0 && assignmentId && assignmentId !== 'none') {
+                const sIdL = String(studentId || '').trim().toLowerCase();
+                const sNameL = String(studentName || '').trim().toLowerCase();
+                dbPriorLogs = await db.all(
+                    `SELECT * FROM proctor_session_logs
+                     WHERE (assignment_id = ? OR CAST(assignment_id AS TEXT) = ?)
+                       AND (LOWER(TRIM(student_id)) = ? OR LOWER(TRIM(student_name)) = ? OR LOWER(TRIM(student_id)) = ? OR LOWER(TRIM(student_name)) = ?)
+                     ORDER BY id ASC`,
+                    assignmentId, String(assignmentId), sIdL, sIdL, sNameL, sNameL
+                ).catch(() => []);
+            }
+            const hasIncomingLogs = (Array.isArray(data.logs) && data.logs.length > 0) || dbPriorLogs.length > 0;
             if (hasIncomingLogs) {
                 const map = new Map();
-                [...existingLogs, ...data.logs].forEach(l => {
+                [...existingLogs, ...dbPriorLogs, ...(Array.isArray(data.logs) ? data.logs : [])].forEach(l => {
                     if (!l) return;
                     const k = `${l.id || ''}-${l.action || l.message || ''}-${l.time || ''}`;
                     if (!map.has(k)) {
@@ -1028,7 +1082,6 @@ function registerSocketHandlers(io, {
             }
 
             const resolvedAvatar = (data.avatar && String(data.avatar).trim()) ? data.avatar : (existing.avatar || '');
-            const isNewOrSwitched = !existing.studentId || existing.classroomId !== classroomId || existing.assignmentId !== assignmentId;
 
             const updated = {
                 ...existing, ...data, avatar: resolvedAvatar, studentId, id: studentId, name: studentName, studentName,

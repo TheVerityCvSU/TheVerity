@@ -164,13 +164,17 @@ export function useStudentViewKiosk({
           if (res?.isVm) {
             setVmDetected(true);
             setVmReasons(res.reasons || []);
+            const token = localStorage.getItem('verity_token') || localStorage.getItem('token') || '';
             emitToSockets('proctor_alert', {
               studentId: studentActualId,
               name: safeUsername,
               email: currentUser?.email || '',
+              classroomId: classroom?.id != null ? String(classroom.id) : classroomId || 'none',
+              assignmentId: assignment?.id != null ? String(assignment.id) : assignmentId || 'none',
               action: 'Virtual Machine Detected',
               desc: `VM Detected during exam: ${res.reasons?.[0] || 'Virtualized environment detected'}`,
-              color: '#ef4444'
+              color: '#ef4444',
+              ...(token ? { token } : {})
             });
           } else {
             setVmDetected(false);
@@ -184,7 +188,7 @@ export function useStudentViewKiosk({
       isMounted = false;
       clearInterval(interval);
     };
-  }, [kioskRules.blockVirtualMachine, emitToSockets, studentActualId, safeUsername, currentUser]);
+  }, [kioskRules.blockVirtualMachine, emitToSockets, studentActualId, safeUsername, currentUser, classroom, classroomId, assignment, assignmentId]);
 
   // Desktop Web browser check
   useEffect(() => {

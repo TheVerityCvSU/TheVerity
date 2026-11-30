@@ -10,6 +10,7 @@ import {
   getCachedClassrooms,
   saveCachedClassrooms
 } from '../data/classroomCache';
+import { doesClassroomMatchThemeEvent } from '../data/classroomTheme';
 
 export function useTeacherClassrooms({ currentUser, socket }) {
   const [classrooms, setClassrooms] = useState(() => {
@@ -34,7 +35,9 @@ export function useTeacherClassrooms({ currentUser, socket }) {
     }
   });
 
-  const [loadingClassrooms, setLoadingClassrooms] = useState(true);
+  const [loadingClassrooms, setLoadingClassrooms] = useState(() => {
+    return getCachedClassrooms(currentUser, 'teacher').filter(c => !isPhantomClassroom(c)).length === 0;
+  });
   const [activeClassroomCounts, setActiveClassroomCounts] = useState({});
   const [allowDelete, setAllowDelete] = useState(false);
   const [deleteClassConfirm, setDeleteClassConfirm] = useState(null);
@@ -340,9 +343,7 @@ export function useTeacherClassrooms({ currentUser, socket }) {
   useEffect(() => {
     let active = true;
     fetchClassrooms().finally(() => {
-      setTimeout(() => {
-        if (active) setLoadingClassrooms(false);
-      }, 350);
+      if (active) setLoadingClassrooms(false);
     });
     return () => { active = false; };
   }, [fetchClassrooms]);
@@ -354,14 +355,7 @@ export function useTeacherClassrooms({ currentUser, socket }) {
       if (!detail || !detail.theme) return;
 
       setClassrooms(prev => prev.map(c => {
-        const matches =
-          (c.id != null && String(detail.classroomId) === String(c.id)) ||
-          (c.code && detail.code && String(detail.code).toLowerCase() === String(c.code).toLowerCase()) ||
-          (c.section && detail.code && String(detail.code).toLowerCase() === String(c.section).toLowerCase()) ||
-          (c.name && detail.name && String(detail.name).toLowerCase() === String(c.name).toLowerCase()) ||
-          (detail.keys && detail.keys.includes(`verity_classroom_theme_${c.id}`));
-
-        if (matches) {
+        if (doesClassroomMatchThemeEvent(c, detail)) {
           return { ...c, theme: detail.theme };
         }
         return c;

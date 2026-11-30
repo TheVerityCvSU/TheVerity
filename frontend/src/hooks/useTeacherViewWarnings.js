@@ -282,15 +282,16 @@ export function useTeacherViewWarnings({ assignment, classroom, students, active
 
   const activeStudentWarnings = useMemo(() => {
     if (!activeStudent || (!activeStudent.id && !activeStudent.name)) return [];
-    const aId = String(activeStudent.id || '');
-    const aName = String(activeStudent.name || activeStudent.studentName || '');
-    return allLogs.filter(
-      (l) =>
-        (aId && l.studentId === aId) ||
-        (aName && l.studentName === aName) ||
-        (aName && l.studentId === aName) ||
-        (aId && l.studentName === aId)
-    );
+    const aId = String(activeStudent.id || '').trim().toLowerCase();
+    const aName = String(activeStudent.name || activeStudent.studentName || '').trim().toLowerCase();
+    return allLogs.filter((l) => {
+      const lId = String(l.studentId || '').trim().toLowerCase();
+      const lName = String(l.studentName || '').trim().toLowerCase();
+      return (
+        (aId && (lId === aId || lName === aId)) ||
+        (aName && (lName === aName || lId === aName))
+      );
+    });
   }, [allLogs, activeStudent]);
 
   return {

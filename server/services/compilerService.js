@@ -7,6 +7,18 @@ const dotnetManager = require('../dotnetManager');
 
 const COMPILER_BASE_DIR = path.join(os.tmpdir(), 'verity_compiler_base_template');
 
+function isLowSpecCompileHost() {
+    if (process.env.VERITY_LOW_SPEC === 'true') return true;
+    if (process.env.VERITY_LOW_SPEC === 'false') return false;
+    try {
+        return os.totalmem() <= Math.round(4.5 * 1024 * 1024 * 1024) || (Array.isArray(os.cpus()) && os.cpus().length <= 4);
+    } catch (_) {
+        return false;
+    }
+}
+
+const LOW_SPEC_HOST = isLowSpecCompileHost();
+
 const OFFLINE_DOTNET_ENV = {
     ...process.env,
     DOTNET_CLI_TELEMETRY_OPTOUT: '1',
@@ -16,7 +28,12 @@ const OFFLINE_DOTNET_ENV = {
     NUGET_CERTREVOCATIONMODE: 'offline',
     DOTNET_MULTILEVEL_LOOKUP: '0',
     DOTNET_GENERATE_ASPNET_CERTIFICATE: '0',
-    POWERSHELL_TELEMETRY_OPTOUT: '1'
+    POWERSHELL_TELEMETRY_OPTOUT: '1',
+    ...(LOW_SPEC_HOST ? {
+        DOTNET_GCHeapHardLimit: '0x18000000',
+        DOTNET_TieredCompilation: '0',
+        MSBUILDDISABLENODEREUSE: '1'
+    } : {})
 };
 
 const OFFLINE_NUGET_CONFIG = `<?xml version="1.0" encoding="utf-8"?>
@@ -327,7 +344,7 @@ function createCompilerService() {
             if (!fs.existsSync(rspFile)) {
                 const dlls = fs.readdirSync(roslyn.refDir).filter(f => f.endsWith('.dll'));
                 const rspLines = [
-                    '-nologo', '-target:exe', '-nullable:enable', '-parallel+',
+                    '-nologo', '-target:exe', '-nullable:enable', LOW_SPEC_HOST ? '-parallel-' : '-parallel+',
                     ...dlls.map(d => `"-r:${path.join(roslyn.refDir, d)}"`)
                 ];
                 fs.writeFileSync(rspFile, rspLines.join('\r\n'), 'utf8');
@@ -353,7 +370,8 @@ function createCompilerService() {
 
         const projectFile = path.join(projectDir, 'verity_base.csproj');
         const args = [
-            'build', '--no-restore', '-v', 'q', '-clp:NoSummary', '-m',
+            'build', '--no-restore', '-v', 'q', '-clp:NoSummary', LOW_SPEC_HOST ? '-m:1' : '-m',
+            ...(LOW_SPEC_HOST ? ['-p:UseSharedCompilation=false'] : []),
             '-p:UseAppHost=false', '-p:ProduceReferenceAssembly=false', '-p:RunAnalyzers=false',
             treatWarningsAsErrors ? '-p:WarningLevel=4' : '-p:WarningLevel=0',
             ...(treatWarningsAsErrors ? ['-p:TreatWarningsAsErrors=true'] : []),

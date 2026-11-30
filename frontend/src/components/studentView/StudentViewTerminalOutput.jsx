@@ -86,10 +86,15 @@ export default function StudentViewTerminalOutput({
             onChange={(e) => setInputValue(e.target.value)}
             onKeyDown={handleTerminalInput}
             onPaste={(e) => {
-              if (strictClipboardBlocking === false) return;
               const pasted = e.clipboardData?.getData('text/plain') || '';
               const key = normalize(pasted);
               if (key && copiedInternallyRef?.current && !copiedInternallyRef.current.has(key)) {
+                if (strictClipboardBlocking === false) {
+                  if (typeof addProctorLog === 'function') {
+                    addProctorLog('External Paste in Terminal Detected (Clipboard Blocking Off)', '#f59e0b');
+                  }
+                  return;
+                }
                 e.preventDefault();
                 e.stopPropagation();
                 if (typeof addProctorLog === 'function') addProctorLog('Strict Clipboard: External Paste in Terminal Blocked', '#ef4444');

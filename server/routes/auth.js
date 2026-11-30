@@ -14,6 +14,18 @@ function isValidCvsuEmail(email) {
     return EMAIL_FORMAT_REGEX.test(clean) && clean.endsWith(CVSU_EMAIL_DOMAIN);
 }
 
+function getAccountAccessBlock(status) {
+    const statusLower = String(status || 'Active').trim().toLowerCase();
+    if (statusLower === 'pending') {
+        return 'Your account is pending admin approval';
+    }
+    if (statusLower === 'disabled' || statusLower === 'suspended' || statusLower === 'inactive') {
+        const label = statusLower === 'inactive' ? 'suspended' : statusLower;
+        return `Your account is ${label}. Please contact an administrator.`;
+    }
+    return null;
+}
+
 /**
  * Registers OTP registration, standard/admin login, and Google SSO authentication routes.
  */
@@ -433,11 +445,9 @@ function registerAuthRoutes(app, { db, io, JWT_SECRET, authMiddleware, settingsS
                 req.loginRateMeta?.recordFailure();
                 return res.status(401).json({ message: 'Invalid credentials. No account found with this email address.' });
             }
-            if (user.status === 'Pending') {
-                return res.status(403).json({ message: 'Your account is pending admin approval' });
-            }
-            if (user.status === 'Disabled' || user.status === 'Suspended') {
-                return res.status(403).json({ message: `Your account is ${String(user.status).toLowerCase()}. Please contact an administrator.` });
+            const statusBlock = getAccountAccessBlock(user.status);
+            if (statusBlock) {
+                return res.status(403).json({ message: statusBlock });
             }
 
             req.loginRateMeta?.clearSuccess();
@@ -495,8 +505,9 @@ function registerAuthRoutes(app, { db, io, JWT_SECRET, authMiddleware, settingsS
                 await db.run('UPDATE admin_users SET password = ? WHERE id = ?', upgradedAdminPass, adminUser.id).catch(() => { });
             }
 
-            if (adminUser.status === 'Suspended') {
-                return res.status(403).json({ message: 'Admin account is suspended' });
+            const adminBlock = getAccountAccessBlock(adminUser.status);
+            if (adminBlock) {
+                return res.status(403).json({ message: adminBlock });
             }
 
             if (req.clientIp) adminLoginAttempts.delete(req.clientIp);
@@ -646,13 +657,10 @@ function registerAuthRoutes(app, { db, io, JWT_SECRET, authMiddleware, settingsS
 
             let user = await db.get('SELECT * FROM users WHERE LOWER(email) = ?', cleanEmail);
             if (user) {
-                if (user.status === 'Pending') {
-                    emitGoogleRoom(sessionId, `google-login-error-${sessionId}`, { message: 'Your account is pending admin approval' });
-                    return res.send('<h2>Account Pending</h2><p>Your account is pending admin approval.</p>');
-                }
-                if (user.status === 'Disabled' || user.status === 'Suspended') {
-                    emitGoogleRoom(sessionId, `google-login-error-${sessionId}`, { message: `Your account is ${String(user.status).toLowerCase()}. Please contact an administrator.` });
-                    return res.send(`<h2>Account ${user.status}</h2><p>Your account is ${String(user.status).toLowerCase()}.</p>`);
+                const statusBlock = getAccountAccessBlock(user.status);
+                if (statusBlock) {
+                    emitGoogleRoom(sessionId, `google-login-error-${sessionId}`, { message: statusBlock });
+                    return res.send(`<h2>Account Access Restricted</h2><p>${statusBlock}</p>`);
                 }
                 if (user.password === 'google_sso_user' && initialPass && initialPass.trim()) {
                     user.password = hashPassword(initialPass.trim());
@@ -796,8 +804,9 @@ function registerAuthRoutes(app, { db, io, JWT_SECRET, authMiddleware, settingsS
             let user = await db.get('SELECT * FROM users WHERE LOWER(email) = ?', cleanEmail);
 
             if (user) {
-                if (user.status === 'Pending') {
-                    return res.status(403).json({ message: 'Your account is pending admin approval' });
+                const statusBlock = getAccountAccessBlock(user.status);
+                if (statusBlock) {
+                    return res.status(403).json({ message: statusBlock });
                 }
                 if (user.password === 'google_sso_user' && initialPass) {
                     user.password = hashPassword(initialPass);

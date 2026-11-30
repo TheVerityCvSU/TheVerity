@@ -123,6 +123,21 @@ export default function TeacherViewSidebar({
               <span style={{ overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
                 Warning
               </span>
+              {displayedWarnings.length > 0 && (
+                <span
+                  style={{
+                    fontSize: '0.68rem',
+                    fontWeight: '700',
+                    padding: '1px 6px',
+                    borderRadius: '9999px',
+                    backgroundColor: 'rgba(239, 68, 68, 0.18)',
+                    color: '#ef4444',
+                    flexShrink: 0
+                  }}
+                >
+                  {displayedWarnings.length}
+                </span>
+              )}
             </button>
           </div>
 

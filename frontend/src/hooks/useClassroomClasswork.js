@@ -23,7 +23,7 @@ export function useClassroomClasswork({ classroom, currentUser, socket, activeTa
     } catch {}
     return [];
   });
-  const [loadingAssignments, setLoadingAssignments] = useState(true);
+  const [loadingAssignments, setLoadingAssignments] = useState(() => assignments.length === 0);
 
   const visibleClasswork = useMemo(() => assignments.filter(item => !isMaterialItem(item)), [assignments]);
   const visibleMaterials = useMemo(() => assignments.filter(item => isMaterialItem(item)), [assignments]);

@@ -1,14 +1,16 @@
 import ClassroomBannerIllustration from '../ClassroomBannerIllustration';
+import { resolveMediaUrl } from '../../utils/mediaUrl';
 
 export default function ClassroomCardBanner({ classroom, theme, role }) {
+  const bannerImgUrl = theme?.customImageUrl ? resolveMediaUrl(theme.customImageUrl) : '';
   return (
     <div
       style={{
         height: '160px',
         borderTopLeftRadius: '15px',
         borderTopRightRadius: '15px',
-        background: theme?.customImageUrl
-          ? `url(${theme.customImageUrl}) center/cover no-repeat`
+        background: bannerImgUrl
+          ? `url(${bannerImgUrl}) center/cover no-repeat`
           : `linear-gradient(135deg, ${theme?.primary || '#137333'}, ${theme?.secondary || '#1e8e3e'})`,
         padding: '16px 20px',
         position: 'relative',

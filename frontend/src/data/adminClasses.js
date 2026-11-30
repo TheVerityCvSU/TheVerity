@@ -126,10 +126,24 @@ export async function toggleClassroomArchive(classroomId, archived, classes = []
  * Deletes a classroom by ID locally and on backend.
  */
 export async function deleteClassroom(classroomId, classes) {
-  const updatedClasses = classes.filter(c => c.id !== classroomId);
+  const updatedClasses = classes.filter(c => String(c.id) !== String(classroomId));
   try {
     localStorage.setItem(STORAGE_KEY, JSON.stringify(updatedClasses));
     localStorage.setItem(GLOBAL_STORAGE_KEY, JSON.stringify(updatedClasses));
+    localStorage.removeItem(`verity_classwork_${classroomId}`);
+    localStorage.removeItem(`verity_classroom_theme_${classroomId}`);
+    for (let i = localStorage.length - 1; i >= 0; i--) {
+      const k = localStorage.key(i);
+      if (k && (k.startsWith('verity_cached_classwork') || k.startsWith('verity_cached_upcoming_activities'))) {
+        try {
+          const parsed = JSON.parse(localStorage.getItem(k) || '[]');
+          if (Array.isArray(parsed)) {
+            const filtered = parsed.filter(item => String(item?.classroom_id ?? item?.classId ?? '') !== String(classroomId));
+            localStorage.setItem(k, JSON.stringify(filtered));
+          }
+        } catch (_) {}
+      }
+    }
   } catch (_) {}
 
   try {

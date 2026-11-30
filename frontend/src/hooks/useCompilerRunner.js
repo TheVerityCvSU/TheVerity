@@ -1,7 +1,7 @@
 import { useState, useRef, useEffect, useCallback } from 'react';
 import { io } from 'socket.io-client';
 import { getCompilerSocketUrl, LOCAL_DEV_API_URL, isElectronApp } from '../data/api';
-import { executeTestCasesSocket } from '../data/compilerService';
+import { executeTestCasesSocket, getLocalCompilerSecret } from '../data/compilerService';
 import { openDotnetSetup } from '../utils/openDotnetSetup';
 
 export function useCompilerRunner() {
@@ -99,9 +99,10 @@ export function useCompilerRunner() {
     }, 25000);
 
     try {
-      const strictLocal = isElectronApp() || Boolean(window.electronAPI) || ['localhost', '127.0.0.1', '::1'].includes(window.location?.hostname || '');
+      const strictLocal = isElectronApp() || Boolean(window.electronAPI);
       const currentUrl = strictLocal ? (LOCAL_DEV_API_URL || 'http://localhost:3001') : getCompilerSocketUrl();
       const token = localStorage.getItem('verity_token') || localStorage.getItem('token');
+      const localCompilerSecret = strictLocal ? await getLocalCompilerSecret() : '';
       let storedUser = null;
       try {
         const u = localStorage.getItem('currentUser');
@@ -111,7 +112,7 @@ export function useCompilerRunner() {
       const socket = io(currentUrl, {
         timeout: 5000,
         transports: ['websocket', 'polling'],
-        auth: { token },
+        auth: { token, ...(localCompilerSecret ? { localCompilerSecret } : {}) },
       });
       socketRef.current = socket;
 
@@ -126,6 +127,7 @@ export function useCompilerRunner() {
           username: storedUser?.name || 'CompilerView',
           room: 'sandbox',
           token: token,
+          ...(localCompilerSecret ? { localCompilerSecret } : {}),
           user: storedUser || { id: 1, name: 'CompilerView', role: 'Student' },
         });
       });

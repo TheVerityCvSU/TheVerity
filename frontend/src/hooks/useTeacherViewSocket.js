@@ -9,6 +9,7 @@ import {
   LOCAL_DEV_API_URL,
   isElectronApp
 } from '../data/api';
+import { getLocalCompilerSecret } from '../data/compilerService';
 import { createTeacherSocketHandlers } from '../utils/teacherSocketHandlers';
 import { openDotnetSetup } from '../utils/openDotnetSetup';
 
@@ -91,7 +92,7 @@ export function useTeacherViewSocket({
   const [notifSettings, setNotifSettings] = useState({
     soundAlerts: false,
     notifyOnSubmission: true,
-    showToastWarnings: false
+    showToastWarnings: true
   });
   const notifSettingsRef = useRef(notifSettings);
   useEffect(() => {
@@ -294,7 +295,7 @@ export function useTeacherViewSocket({
     };
   }, [socket, mode, classroomId, assignmentId, currentUser]);
 
-  const handleEvaluate = (codeOverride) => {
+  const handleEvaluate = async (codeOverride) => {
     if (evaluating) return;
     const codeToRun =
       typeof codeOverride === 'string'
@@ -314,6 +315,11 @@ export function useTeacherViewSocket({
     setInputValue('');
     setProgramStarted(false);
     setEvaluating(true);
+
+    const strictLocal =
+      typeof window !== 'undefined' &&
+      (isElectronApp() || Boolean(window.electronAPI));
+    const localCompilerSecret = strictLocal ? await getLocalCompilerSecret() : '';
 
     const startOnSocket = (targetSock, ownsSocket, allowFallbackToPrimary) => {
       compilerSocketRef.current = targetSock;
@@ -421,13 +427,18 @@ export function useTeacherViewSocket({
 
       const onConnect = () => {
         if (runIdRef.current !== runId) return;
-        if (token || currentUser) {
-          targetSock.emit('authenticate', { token, user: currentUser });
+        if (token || currentUser || localCompilerSecret) {
+          targetSock.emit('authenticate', {
+            token,
+            user: currentUser,
+            ...(localCompilerSecret ? { localCompilerSecret } : {})
+          });
         }
         targetSock.emit('compile_code', {
           code: codeToRun,
           language: 'csharp',
           token,
+          ...(localCompilerSecret ? { localCompilerSecret } : {}),
           user: currentUser
         });
       };
@@ -461,16 +472,12 @@ export function useTeacherViewSocket({
           code: codeToRun,
           language: 'csharp',
           token,
+          ...(localCompilerSecret ? { localCompilerSecret } : {}),
           user: currentUser
         });
       }
     };
 
-    const strictLocal =
-      typeof window !== 'undefined' &&
-      (isElectronApp() ||
-        Boolean(window.electronAPI) ||
-        ['localhost', '127.0.0.1', '::1'].includes(window.location?.hostname || ''));
     const compilerUrl = String(
       strictLocal ? LOCAL_DEV_API_URL || 'http://localhost:3001' : getCompilerSocketUrl()
     ).replace(/\/+$/, '');
@@ -486,7 +493,7 @@ export function useTeacherViewSocket({
         reconnection: false,
         timeout: 5000,
         transports: ['websocket', 'polling'],
-        auth: { token }
+        auth: { token, ...(localCompilerSecret ? { localCompilerSecret } : {}) }
       });
       startOnSocket(
         dedicatedSocket,

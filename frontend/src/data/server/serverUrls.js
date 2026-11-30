@@ -161,6 +161,10 @@ export const getCompilerSocketUrl = () => {
     return LOCAL_DEV_API_URL;
   }
 
+  if (state.userPreferredMode === 'cloud' && !state.isCloudDown) {
+    return getCloudUrl();
+  }
+
   // LAN browser/mobile clients (e.g. http://192.168.x.x) or offline/cloud-down mode route to getLocalApiUrl()
   if (state.isCloudDown || !isWebHosted) {
     return getLocalApiUrl();

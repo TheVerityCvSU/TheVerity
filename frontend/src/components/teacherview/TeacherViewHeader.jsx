@@ -1,4 +1,4 @@
-import { ArrowLeft, Play, Square, Settings, PlayCircle } from 'lucide-react';
+import { ArrowLeft, Play, Square, Settings, PlayCircle, AlertTriangle } from 'lucide-react';
 
 export default function TeacherViewHeader({
   onBack,
@@ -15,7 +15,9 @@ export default function TeacherViewHeader({
   handleEvaluate,
   handleStopCode,
   setShowGradeModal,
-  setShowSettingsModal
+  setShowSettingsModal,
+  warningsCount = 0,
+  onOpenWarningsTab
 }) {
   const isStudentCompleted = activeStudent?.status === 'Submitted' || activeStudent?.status === 'Graded';
   const canRunCode = isStudentCompleted || (mode === 'playback' && Boolean(displayCode && String(displayCode).trim()));
@@ -192,6 +194,30 @@ export default function TeacherViewHeader({
 
       {/* Right Section: Action Controls */}
       <div style={{ display: 'flex', alignItems: 'center', gap: isMobile ? '6px' : '10px' }}>
+        {warningsCount > 0 && (
+          <button
+            onClick={onOpenWarningsTab}
+            style={{
+              display: 'inline-flex',
+              alignItems: 'center',
+              gap: '5px',
+              padding: isMobile ? '5px 8px' : '6px 10px',
+              backgroundColor: 'rgba(239, 68, 68, 0.14)',
+              border: '1px solid rgba(239, 68, 68, 0.35)',
+              color: '#ef4444',
+              borderRadius: '9999px',
+              cursor: 'pointer',
+              fontWeight: '700',
+              fontSize: '0.76rem',
+              flexShrink: 0
+            }}
+            title="View recorded proctoring warnings"
+          >
+            <AlertTriangle size={13} />
+            <span>{warningsCount}</span>
+            {!isMobile && <span>{warningsCount === 1 ? 'Warning' : 'Warnings'}</span>}
+          </button>
+        )}
         {canRunCode && (
           <>
             <button

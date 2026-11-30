@@ -1,6 +1,7 @@
 import { ArrowLeft } from 'lucide-react';
 import ClassroomBannerIllustration from '../ClassroomBannerIllustration';
 import { isClassroomArchived, normalizeClassroomSettings } from '../../utils/classroomList';
+import { resolveMediaUrl } from '../../utils/mediaUrl';
 
 export default function ClassroomHeroBanner({
   classroom,
@@ -12,6 +13,7 @@ export default function ClassroomHeroBanner({
   isArchived
 }) {
   const theme = bannerTheme || {};
+  const bannerImgUrl = theme.customImageUrl ? resolveMediaUrl(theme.customImageUrl) : '';
   const archivedState = Boolean(isArchived ?? isClassroomArchived(classroom));
   const classSettings = normalizeClassroomSettings(classroom?.settings);
   const inviteCodesOff = classSettings.inviteCodes === 'Turned off';
@@ -32,8 +34,8 @@ export default function ClassroomHeroBanner({
     }}>
       <div style={{
         position: 'absolute', inset: 0,
-        background: theme.customImageUrl
-          ? `linear-gradient(to right, rgba(15, 23, 42, 1) 0%, rgba(15, 23, 42, 0.85) 30%, rgba(15, 23, 42, 0.3) 60%, transparent 100%), url(${theme.customImageUrl}) center/cover no-repeat`
+        background: bannerImgUrl
+          ? `linear-gradient(to right, rgba(15, 23, 42, 1) 0%, rgba(15, 23, 42, 0.85) 30%, rgba(15, 23, 42, 0.3) 60%, transparent 100%), url(${bannerImgUrl}) center/cover no-repeat`
           : `linear-gradient(150deg, ${theme.primary || '#137333'}, ${theme.secondary || '#1e8e3e'})`,
         filter: archivedState ? 'grayscale(65%) saturate(0.5) brightness(0.82)' : 'none',
         zIndex: 0

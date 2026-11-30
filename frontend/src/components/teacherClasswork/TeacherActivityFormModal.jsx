@@ -137,13 +137,23 @@ export default function TeacherActivityFormModal({
 
               <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: '15px', marginTop: '10px' }}>
                 <div>
-                  <label style={styles.fieldLabel}>Time Limit (Minutes)</label>
+                  <label style={styles.fieldLabel}>Time Limit (Minutes — 0 or blank for None)</label>
                   <input
                     type="number"
-                    min="5"
+                    min="0"
                     max="300"
-                    value={form.duration}
-                    onChange={(e) => setForm({ ...form, duration: parseInt(e.target.value) || 60 })}
+                    placeholder="None"
+                    value={form.duration === 0 || form.duration === '0' ? '' : (form.duration ?? '')}
+                    onChange={(e) => {
+                      const raw = e.target.value;
+                      if (raw === '') {
+                        setForm({ ...form, duration: '' });
+                        return;
+                      }
+                      const parsed = Number.parseInt(raw, 10);
+                      if (Number.isNaN(parsed)) return;
+                      setForm({ ...form, duration: Math.max(0, Math.min(300, parsed)) });
+                    }}
                     style={styles.input}
                   />
                 </div>

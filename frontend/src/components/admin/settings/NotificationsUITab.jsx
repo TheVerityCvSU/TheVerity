@@ -2,6 +2,7 @@ import { motion } from 'framer-motion';
 import { Bell, LayoutList, Moon, Sun, Clipboard } from 'lucide-react';
 import { tabVariants } from '../../../data/adminSettings';
 import { Toggle } from './SettingControls';
+import LowSpecSelector from '../../settings/LowSpecSelector';
 
 export default function NotificationsUITab({
   notifData,
@@ -84,6 +85,12 @@ export default function NotificationsUITab({
                 />
               </motion.div>
             </div>
+
+            <LowSpecSelector
+              isDark={Boolean(isDark)}
+              accentColor={T.blue}
+              cardStyle={{ backgroundColor: T.bg, border: `1px solid ${T.border}`, borderRadius: '16px' }}
+            />
 
             {/* Audit Table Density */}
             <div style={{ padding: '14px 18px', backgroundColor: T.bg, borderRadius: '16px', border: `1px solid ${T.border}` }}>

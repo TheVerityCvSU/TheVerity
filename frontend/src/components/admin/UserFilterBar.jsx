@@ -167,7 +167,7 @@ export default function UserFilterBar({
             >
               <p style={{ margin: '0 0 10px', fontSize: '0.78rem', fontWeight: '700', color: isDark ? '#94a3b8' : '#64748b', textTransform: 'uppercase', letterSpacing: '0.05em' }}>Status</p>
               <div style={{ display: 'flex', flexWrap: 'wrap', gap: '8px' }}>
-                {['All', 'Active', 'Inactive'].map(status => (
+                {['All', 'Active', 'Suspended'].map(status => (
                   <motion.button
                     key={status}
                     whileHover={{ scale: 1.05 }}

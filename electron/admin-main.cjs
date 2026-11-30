@@ -9,6 +9,7 @@ const { initLocalDb, localDbAPI } = require('./local-db.cjs');
 const { initStartupVmDetection, getVmStatus, getCachedVmStatusSync } = require('./vm-detect.cjs');
 const { isAllowedExternalUrl, isAllowedGoogleAuthUrl, isAuthorizedIpcSender, registerAuthorizedIpcHandlers, resolveSafeDistFile } = require('./security-utils.cjs');
 const { initLanClient, getDiscoveredServer, setDiscoveredServer, resolveLanHostUrl, runDiscoveryScan, stopLanClient } = require('./lan-client.cjs');
+const { configureElectronPerformance, getLowSpecProfile, writeLowSpecPreference, getServerForkOptions } = require('./perf-config.cjs');
 const http = require('http');
 const netTcp = require('net');
 
@@ -75,16 +76,15 @@ app.on('second-instance', () => {
   }
 });
 
-// Hardware acceleration and GPU compatibility switches for Windows 11 and diverse laptop GPUs
-app.commandLine.appendSwitch('disable-gpu-sandbox');
-app.commandLine.appendSwitch('disable-features', 'CalculateNativeWinOcclusion');
-
 const CHROME_USER_AGENT = 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/133.0.0.0 Safari/537.36';
 app.name = 'The Verity Admin';
 if (process.platform === 'win32') {
   app.setAppUserModelId('com.verity.admin.app');
 }
 app.userAgentFallback = CHROME_USER_AGENT;
+
+// Hardware acceleration, GPU compatibility, and low-spec memory/CPU tuning
+const lowSpecProfile = configureElectronPerformance(app, logStartup);
 
 let mainWindow;
 let splashWindow = null;
@@ -190,9 +190,11 @@ async function startServer() {
       } catch (_) {}
     }
 
+    const forkPerf = getServerForkOptions(lowSpecProfile);
     logStartup(`[admin-main] Forking server process: ${serverPath}`);
     serverProcess = fork(serverPath, [], {
-      env: { ...process.env, ...parsedEnv, DATA_DIR: dataDir, NODE_ENV: 'production', IS_ADMIN_APP: 'true', IS_LAN_HOST: 'true', APP_VERSION: app.getVersion() },
+      execArgv: forkPerf.execArgv,
+      env: { ...process.env, ...parsedEnv, ...forkPerf.envOverrides, DATA_DIR: dataDir, NODE_ENV: 'production', IS_ADMIN_APP: 'true', IS_LAN_HOST: 'true', APP_VERSION: app.getVersion() },
       silent: true,
     });
     serverProcess.stdout.on('data', (d) => {
@@ -549,6 +551,8 @@ const { registerUpdateIpc } = require('./updater.cjs');
 registerUpdateIpc(() => mainWindow);
 
 registerAuthorizedIpcHandlers(ipcMain, [
+  ['get-low-spec-profile', () => getLowSpecProfile(app), { preference: 'auto', autoDetected: false, effectiveLowSpec: false }],
+  ['set-low-spec-preference', (_, mode) => writeLowSpecPreference(app, mode), { preference: 'auto', autoDetected: false, effectiveLowSpec: false }],
   ['check-google-auth-status', () => !!(googleAuthWindow && !googleAuthWindow.isDestroyed()), false],
   ['check-vm-status', async () => await getVmStatus(), { isVm: false, reasons: [] }],
   ['get-cached-vm-status', () => getCachedVmStatusSync(), { isVm: false, reasons: [] }],

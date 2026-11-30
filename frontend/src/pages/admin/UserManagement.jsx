@@ -6,7 +6,6 @@ import {
   fetchPasswordPolicies,
   saveEditedUser,
   registerNewUser,
-  checkUserOnline,
   formatUserDate,
 } from '../../data/adminUsers';
 import UserFilterBar from '../../components/admin/UserFilterBar';
@@ -128,19 +127,18 @@ export default function UserManagementTab({ users = [], loading = false, onDelet
   const [bulkError, setBulkError] = useState(null);
   const [copiedEmail, setCopiedEmail] = useState(false);
 
-  const [now, setNow] = useState(() => Date.now());
   const [policies, setPolicies] = useState(null);
 
   useEffect(() => {
-    const tick = setInterval(() => setNow(Date.now()), 60000);
     fetchPasswordPolicies().then(setPolicies);
-    return () => clearInterval(tick);
   }, []);
 
   const getUserStatus = (u) => {
-    if (!u) return 'Inactive';
-    if ((u.status || '').toLowerCase() === 'inactive') return 'Inactive';
-    return checkUserOnline(u.lastLogin, now) ? 'Active' : 'Inactive';
+    if (!u) return 'Suspended';
+    const raw = String(u.status || 'Active').trim().toLowerCase();
+    if (raw === 'suspended' || raw === 'inactive' || raw === 'disabled') return 'Suspended';
+    if (raw === 'pending') return 'Pending';
+    return 'Active';
   };
 
   const filtered = users
@@ -272,9 +270,10 @@ export default function UserManagementTab({ users = [], loading = false, onDelet
     setModalAction(action);
   };
 
-  const confirmBulkAction = async () => {
+  const confirmBulkAction = async (overrideAction = null) => {
+    const action = typeof overrideAction === 'string' ? overrideAction : modalAction;
     if (bulkLoading) return;
-    if (modalAction === 'reset' && !newPassword.trim()) {
+    if (action === 'reset' && !newPassword.trim()) {
       setBulkError('Please enter a new password.');
       return;
     }
@@ -283,11 +282,11 @@ export default function UserManagementTab({ users = [], loading = false, onDelet
     setBulkLoading(true);
 
     try {
-      if (modalAction === 'suspend') {
+      if (action === 'suspend') {
         const results = await Promise.all(
           selected.map(async (email) => ({
             email,
-            res: onUpdateUser ? await onUpdateUser(email, { status: 'Inactive' }) : { success: true },
+            res: onUpdateUser ? await onUpdateUser(email, { status: 'Suspended' }) : { success: true },
           }))
         );
         const failures = results.filter((r) => r.res && r.res.success === false);
@@ -295,8 +294,8 @@ export default function UserManagementTab({ users = [], loading = false, onDelet
           setBulkError(failures[0].res.message || `Failed to suspend ${failures.length} account(s).`);
           return;
         }
-        setLocalMsg({ type: 'success', text: `Suspended ${selected.length} accounts.` });
-      } else if (modalAction === 'delete') {
+        setLocalMsg({ type: 'success', text: `Suspended ${selected.length} account(s).` });
+      } else if (action === 'delete') {
         const results = await Promise.all(
           selected.map(async (email) => ({
             email,
@@ -311,7 +310,7 @@ export default function UserManagementTab({ users = [], loading = false, onDelet
           return;
         }
         setLocalMsg({ type: 'success', text: `Deleted ${selected.length} accounts.` });
-      } else if (modalAction === 'reset') {
+      } else if (action === 'reset') {
         const trimmedPassword = newPassword.trim();
         const results = await Promise.all(
           selected.map(async (email) => ({
@@ -336,8 +335,8 @@ export default function UserManagementTab({ users = [], loading = false, onDelet
 
   const handleToggleUserStatus = async () => {
     if (!viewingUser) return;
-    const currentStatus = viewingUser.status || 'Active';
-    const nextStatus = currentStatus.toLowerCase() === 'active' ? 'Inactive' : 'Active';
+    const currentStatus = getUserStatus(viewingUser);
+    const nextStatus = currentStatus === 'Active' ? 'Suspended' : 'Active';
     const res = onUpdateUser ? await onUpdateUser(viewingUser.email, { status: nextStatus }) : { success: true };
     if (res && res.success === false) {
       setLocalMsg({ type: 'error', text: res.message || 'Failed to update user status.' });

@@ -11,7 +11,7 @@ import { apiFetch, getLocalApiUrl, getCloudUrl, getConnectionStatus } from '../d
 import { useDarkMode } from '../hooks/useDarkMode';
 import { useMediaQuery } from '../hooks/useMediaQuery';
 import { isPhantomClassroom, sortClassroomsAlphabetically, isClassroomArchived, normalizeClassroomSettings } from '../utils/classroomList';
-import { getClassroomTheme } from '../data/classroomTheme';
+import { getClassroomTheme, doesClassroomMatchThemeEvent } from '../data/classroomTheme';
 import { getCachedClassrooms, saveCachedClassrooms } from '../data/classroomCache';
 import { getLessonType } from '../utils/lessonType';
 import { resolveMediaUrl, getActiveUploadBaseUrl, extractUploadPath } from '../utils/mediaUrl';
@@ -27,7 +27,7 @@ import TeacherActivityFormModal from '../components/teacherClasswork/TeacherActi
 import TeacherClassworkDetailModals from '../components/teacherClasswork/TeacherClassworkDetailModals';
 import TeacherClassworkMobileNav from '../components/teacherClasswork/TeacherClassworkMobileNav';
 
-const EMPTY_FORM = { title: '', activityType: 'Activity', noDueDate: true, dueDate: '', instruction: '', points: '100', grading: 'On', attachments: [], duration: 60, autoSaveInterval: '30s', treatWarningsAsErrors: false, disableBack: false, testCases: [] };
+const EMPTY_FORM = { title: '', activityType: 'Activity', noDueDate: true, dueDate: '', instruction: '', points: '100', grading: 'On', attachments: [], duration: '', autoSaveInterval: '30s', treatWarningsAsErrors: false, disableBack: false, testCases: [] };
 
 const isLegacyHardcoded = (item) => (item?.id === 1 || item?.id === 2) && (item?.title?.startsWith('Activity 1:') || item?.title?.startsWith('Activity 2:'));
 
@@ -273,7 +273,7 @@ export default function TeacherClasswork({
     }
   });
 
-  const [loadingClasswork, setLoadingClasswork] = useState(true);
+  const [loadingClasswork, setLoadingClasswork] = useState(() => classwork.length === 0);
   const lastSyncedClassworkRef = useRef(JSON.stringify(classwork || []));
   const [activeMenu, setActiveMenu] = useState(null);
   const [expandedId, setExpandedId] = useState(null);
@@ -756,12 +756,7 @@ export default function TeacherClasswork({
       const detail = e.detail;
       const curDisp = displayClassroomRef.current;
       if (!detail) return;
-      const matches =
-        (curDisp?.id != null && String(detail.classroomId) === String(curDisp.id)) ||
-        (curDisp?.code && detail.code && String(detail.code).toLowerCase() === String(curDisp.code).toLowerCase()) ||
-        (curDisp?.section && detail.code && String(detail.code).toLowerCase() === String(curDisp.section).toLowerCase()) ||
-        (curDisp?.name && detail.name && String(detail.name).toLowerCase() === String(curDisp.name).toLowerCase()) ||
-        (detail.keys && detail.keys.includes(`verity_classroom_theme_${curDisp?.id}`));
+      const matches = doesClassroomMatchThemeEvent(curDisp, detail);
 
       if (matches && detail.theme) {
         setBannerTheme(detail.theme);
@@ -1759,7 +1754,7 @@ export default function TeacherClasswork({
       points: item.points || '100',
       grading: item.grading || 'On',
       attachments: item.attachments || [],
-      duration: item.duration || 60,
+      duration: item.duration !== undefined && item.duration !== null && item.duration !== 0 && item.duration !== '0' ? item.duration : '',
       autoSaveInterval: item.autoSaveInterval || '30s',
       treatWarningsAsErrors: !!item.treatWarningsAsErrors,
       disableBack: !!item.disableBack,
@@ -1858,12 +1853,45 @@ export default function TeacherClasswork({
           icon: '<svg xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"><g fill="none"><path d="m7 8-4 4 4 4m10-8 4 4-4 4m-3-11-4 14"/></g></svg>',
           tooltip: 'Highlight (Code)',
           exec: (editor) => {
-            editor.s.commitStyle({
-              element: 'code',
-              attributes: {
-                class: 'inline-code-highlight'
+            const sel = editor.s;
+            const win = editor.ow || window;
+            const doc = editor.ed || document;
+            const selectedText = (sel?.sel?.toString() || '').trim();
+            if (selectedText) {
+              sel.commitStyle({
+                element: 'code',
+                attributes: {
+                  class: 'inline-code-highlight'
+                }
+              });
+              return;
+            }
+            try {
+              const codeEl = doc.createElement('code');
+              codeEl.className = 'inline-code-highlight';
+              const textNode = doc.createTextNode('\u200B');
+              codeEl.appendChild(textNode);
+              const range = sel?.range || (sel?.sel?.rangeCount ? sel.sel.getRangeAt(0) : null);
+              if (range) {
+                range.deleteContents();
+                range.insertNode(codeEl);
+                const spacer = doc.createTextNode('\u200B');
+                codeEl.parentNode.insertBefore(spacer, codeEl.nextSibling);
+                const nextRange = doc.createRange();
+                nextRange.setStart(textNode, 1);
+                nextRange.collapse(true);
+                const selection = win.getSelection();
+                if (selection) {
+                  selection.removeAllRanges();
+                  selection.addRange(nextRange);
+                }
               }
-            });
+            } catch (_) {
+              sel?.commitStyle({
+                element: 'code',
+                attributes: { class: 'inline-code-highlight' }
+              });
+            }
           }
         },
         codeBox: {
@@ -1908,6 +1936,81 @@ export default function TeacherClasswork({
         }
       },
       events: {
+        keydown: (e) => {
+          const editor = joditRef.current;
+          const doc = editor?.ed || document;
+          const win = editor?.ow || window;
+          const selection = win.getSelection?.();
+          if (!selection || selection.rangeCount === 0) return;
+          const range = selection.getRangeAt(0);
+          const container = range.startContainer;
+          const el = container?.nodeType === 3 ? container.parentElement : container;
+          const codeNode = el?.closest?.('code.inline-code-highlight');
+          const preNode = el?.closest?.('pre');
+
+          // Shift+Enter inside inline code exits the highlight onto a fresh line instead of bleeding into line 2
+          if (e.key === 'Enter' && e.shiftKey && codeNode) {
+            e.preventDefault();
+            e.stopPropagation();
+            const br = doc.createElement('br');
+            const afterText = doc.createTextNode('\u200B');
+            const parent = codeNode.parentNode;
+            if (parent) {
+              if (codeNode.nextSibling) {
+                parent.insertBefore(afterText, codeNode.nextSibling);
+                parent.insertBefore(br, afterText);
+              } else {
+                parent.appendChild(br);
+                parent.appendChild(afterText);
+              }
+              const nextRange = doc.createRange();
+              nextRange.setStart(afterText, 1);
+              nextRange.collapse(true);
+              selection.removeAllRanges();
+              selection.addRange(nextRange);
+            }
+            return false;
+          }
+
+          // Tab shortcut: "cw" + Tab -> Console.WriteLine(); (with caret inside parentheses), or indent inside code/pre
+          if (e.key === 'Tab' && !e.shiftKey && !e.ctrlKey && !e.altKey) {
+            if (container?.nodeType === 3 && range.collapsed) {
+              const beforeText = container.textContent.slice(0, range.startOffset);
+              const cleanedBefore = beforeText.replace(/\u200B/g, '');
+              if (/(?:^|\s)cw$/i.test(cleanedBefore)) {
+                e.preventDefault();
+                e.stopPropagation();
+                const match = beforeText.match(/(cw[\u200B]*)$/i);
+                const replaceLen = match ? match[1].length : 2;
+                const startPos = Math.max(0, range.startOffset - replaceLen);
+                const fullText = container.textContent;
+                const snippet = 'Console.WriteLine();';
+                container.textContent = fullText.slice(0, startPos) + snippet + fullText.slice(range.startOffset);
+                const caretRange = doc.createRange();
+                caretRange.setStart(container, startPos + 'Console.WriteLine('.length);
+                caretRange.collapse(true);
+                selection.removeAllRanges();
+                selection.addRange(caretRange);
+                return false;
+              }
+            }
+            if (preNode || codeNode) {
+              e.preventDefault();
+              e.stopPropagation();
+              if (container?.nodeType === 3) {
+                const fullText = container.textContent;
+                const pos = range.startOffset;
+                container.textContent = fullText.slice(0, pos) + '    ' + fullText.slice(pos);
+                const caretRange = doc.createRange();
+                caretRange.setStart(container, pos + 4);
+                caretRange.collapse(true);
+                selection.removeAllRanges();
+                selection.addRange(caretRange);
+              }
+              return false;
+            }
+          }
+        },
         beforeOpenPasteDialog: (msg, title, callback, buttonList) => {
           const isWord = String(title || '').toLowerCase().includes('word');
           setPasteCodeModal({
@@ -2300,6 +2403,10 @@ export default function TeacherClasswork({
                   renderTeacherAvatar={renderTeacherAvatar}
                   handleTabChange={handleTabChange}
                   setExpandedId={setExpandedId}
+                  openModify={openModify}
+                  onOpenGrading={onOpenGrading}
+                  onStartMonitoring={onStartMonitoring}
+                  handleDelete={handleDeleteClasswork}
                 />
               )}
 

@@ -1,51 +1,75 @@
 import { useState, useEffect, useRef, useCallback } from 'react';
 import { io } from 'socket.io-client';
-import { getCompilerSocketUrl, getLocalApiUrl, getCloudUrl, getConnectionStatus, LOCAL_DEV_API_URL, isElectronApp } from '../data/api';
+import { getCompilerSocketUrl, getLocalApiUrl, getCloudUrl, getConnectionStatus, subscribeConnectionStatus, LOCAL_DEV_API_URL, isElectronApp } from '../data/api';
+import { getLocalCompilerSecret } from '../data/compilerService';
 
 function isStrictLocalPcCompiler() {
   if (typeof window === 'undefined') return false;
-  if (isElectronApp() || Boolean(window.electronAPI)) return true;
-  const host = window.location?.hostname || '';
-  return host === 'localhost' || host === '127.0.0.1' || host === '::1';
+  return isElectronApp() || Boolean(window.electronAPI);
 }
 
 export function useStudentViewCompilerSocket({ socket, currentUser }) {
   const [localSocket, setLocalSocket] = useState(null);
   const [secondarySocket, setSecondarySocket] = useState(null);
+  const [compilerTargetVersion, setCompilerTargetVersion] = useState(0);
   const localSocketRef = useRef(null);
   const secondarySocketRef = useRef(null);
 
   useEffect(() => {
-    let isSubscribed = true;
-    const token = localStorage.getItem('verity_token') || localStorage.getItem('token');
-    try {
-      const strictLocal = isStrictLocalPcCompiler();
-      // In The Verity desktop app (Electron) / local PC, ALWAYS pin compiler strictly to localhost:3001
-      // so student C# code compiles on the student's own PC using their local .NET SDK (never Teacher LAN or Cloud).
-      const socketEndpoint = strictLocal ? (LOCAL_DEV_API_URL || 'http://localhost:3001') : getCompilerSocketUrl();
-      const local = io(socketEndpoint, {
-        timeout: 4000,
-        reconnection: true,
-        reconnectionAttempts: Infinity,
-        reconnectionDelay: 1000,
-        reconnectionDelayMax: 5000,
-        auth: { token }
-      });
+    let lastTarget = getCompilerSocketUrl();
+    const unsubscribe = subscribeConnectionStatus(() => {
+      const nextTarget = getCompilerSocketUrl();
+      if (nextTarget !== lastTarget) {
+        lastTarget = nextTarget;
+        setCompilerTargetVersion((v) => v + 1);
+      }
+    });
+    return unsubscribe;
+  }, []);
 
-      local.on('connect', () => {
-        if (isSubscribed) {
-          setLocalSocket(local);
-          local.emit('authenticate', { token, user: currentUser });
+  useEffect(() => {
+    let isSubscribed = true;
+    (async () => {
+      try {
+        const strictLocal = isStrictLocalPcCompiler();
+        const socketEndpoint = strictLocal ? (LOCAL_DEV_API_URL || 'http://localhost:3001') : getCompilerSocketUrl();
+        const localCompilerSecret = strictLocal ? await getLocalCompilerSecret() : '';
+        if (!isSubscribed) return;
+        const local = io(socketEndpoint, {
+          timeout: 4000,
+          reconnection: true,
+          reconnectionAttempts: Infinity,
+          reconnectionDelay: 1000,
+          reconnectionDelayMax: 5000,
+          auth: (cb) => {
+            const token = localStorage.getItem('verity_token') || localStorage.getItem('token');
+            cb({ token, ...(localCompilerSecret ? { localCompilerSecret } : {}) });
+          }
+        });
+        if (localCompilerSecret) {
+          local._localCompilerSecret = localCompilerSecret;
         }
-      });
-      local.on('disconnect', () => {
-        if (isSubscribed) setLocalSocket(null);
-      });
-      local.on('connect_error', () => {
-        if (isSubscribed) setLocalSocket(null);
-      });
-      localSocketRef.current = local;
-    } catch (_) { }
+
+        local.on('connect', () => {
+          if (isSubscribed) {
+            const token = localStorage.getItem('verity_token') || localStorage.getItem('token');
+            setLocalSocket(local);
+            local.emit('authenticate', {
+              token,
+              user: currentUser,
+              ...(localCompilerSecret ? { localCompilerSecret } : {})
+            });
+          }
+        });
+        local.on('disconnect', () => {
+          if (isSubscribed) setLocalSocket(null);
+        });
+        local.on('connect_error', () => {
+          if (isSubscribed) setLocalSocket(null);
+        });
+        localSocketRef.current = local;
+      } catch (_) { }
+    })();
 
     return () => {
       isSubscribed = false;
@@ -55,7 +79,7 @@ export function useStudentViewCompilerSocket({ socket, currentUser }) {
         localSocketRef.current = null;
       }
     };
-  }, [currentUser]);
+  }, [currentUser, compilerTargetVersion]);
 
   useEffect(() => {
     let secSocket = null;

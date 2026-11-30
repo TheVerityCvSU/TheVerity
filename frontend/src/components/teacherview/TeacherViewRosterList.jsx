@@ -48,9 +48,16 @@ export default function TeacherViewRosterList({
         const sName = String(student.name || student.studentName || sId || 'Student');
         const isActive = sId === selectedStudentId || sName === selectedStudentId || activeStudent?.id === sId || activeStudent?.name === sName;
         const isStudentLive = student.isLive !== false && student.status === 'Live';
-        const studentLogCount = allLogs.filter(
-          (l) => l.studentId === sId || l.studentName === sName || l.studentId === sName || l.studentName === sId
-        ).length;
+        const sIdLower = sId.trim().toLowerCase();
+        const sNameLower = sName.trim().toLowerCase();
+        const studentLogCount = allLogs.filter((l) => {
+          const lId = String(l.studentId || '').trim().toLowerCase();
+          const lName = String(l.studentName || '').trim().toLowerCase();
+          return (
+            (sIdLower && (lId === sIdLower || lName === sIdLower)) ||
+            (sNameLower && (lName === sNameLower || lId === sNameLower))
+          );
+        }).length;
 
         return (
           <div

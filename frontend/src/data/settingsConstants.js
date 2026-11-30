@@ -45,9 +45,10 @@ export const PRESET_AVATARS = [
 export const APPEARANCE_SECTION = {
   icon: Moon,
   title: 'Appearance & Display',
-  blurb: 'Customize the visual theme and interface appearance across your Verity workspace.',
+  blurb: 'Customize the visual theme, interface appearance, and hardware performance mode.',
   fields: [
     { label: 'Dark Mode', type: 'dark_toggle' },
+    { label: 'Low-Spec Performance Mode', type: 'low_spec_toggle' },
   ],
 };
 

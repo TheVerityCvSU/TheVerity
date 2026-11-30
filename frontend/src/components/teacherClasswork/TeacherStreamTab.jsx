@@ -1,10 +1,12 @@
+import { useState, useEffect } from 'react';
 import { motion, AnimatePresence } from 'framer-motion';
-import { Archive, RefreshCw, Edit3, MoreHorizontal, Paperclip } from 'lucide-react';
+import { Archive, RefreshCw, Edit3, MoreHorizontal, Paperclip, ExternalLink, ClipboardCheck, Activity, Trash2 } from 'lucide-react';
 import ClassroomBannerIllustration from '../ClassroomBannerIllustration';
 import Skeleton from '../Skeleton';
 import { isClassroomArchived } from '../../utils/classroomList';
 import { getLessonType } from '../../utils/lessonType';
 import { formatShortDate } from '../../utils/dateUtils';
+import { resolveMediaUrl } from '../../utils/mediaUrl';
 
 export default function TeacherStreamTab({
   isMobile,
@@ -35,8 +37,23 @@ export default function TeacherStreamTab({
   getActiveCountForActivity,
   renderTeacherAvatar,
   handleTabChange,
-  setExpandedId
+  setExpandedId,
+  openModify,
+  onOpenGrading,
+  onStartMonitoring,
+  handleDelete
 }) {
+  const [openMenuId, setOpenMenuId] = useState(null);
+
+  useEffect(() => {
+    if (!openMenuId) return;
+    const handleOutside = () => setOpenMenuId(null);
+    document.addEventListener('click', handleOutside);
+    return () => document.removeEventListener('click', handleOutside);
+  }, [openMenuId]);
+
+  const resolvedBannerImg = bannerTheme?.customImageUrl ? resolveMediaUrl(bannerTheme.customImageUrl) : '';
+
   return (
     <div style={{
       display: 'flex',
@@ -67,8 +84,8 @@ export default function TeacherStreamTab({
           <div style={{
             position: 'absolute',
             inset: 0,
-            background: bannerTheme?.customImageUrl
-              ? `url(${bannerTheme.customImageUrl}) center/cover no-repeat`
+            background: resolvedBannerImg
+              ? `url(${resolvedBannerImg}) center/cover no-repeat`
               : `linear-gradient(150deg, ${bannerTheme?.primary || '#137333'}, ${bannerTheme?.secondary || '#1e8e3e'})`,
             filter: isClassroomArchivedState ? 'grayscale(65%) saturate(0.5) brightness(0.84)' : 'none',
             zIndex: 0
@@ -182,7 +199,12 @@ export default function TeacherStreamTab({
             display: 'flex',
             flexDirection: isMobile ? 'row' : 'column',
             gap: isMobile ? '8px' : '4px',
-            overflowX: isMobile ? 'auto' : 'visible',
+            overflowX: isMobile ? 'auto' : 'hidden',
+            overflowY: isMobile ? 'visible' : 'auto',
+            maxHeight: isMobile ? 'none' : 'calc(100vh - 410px)',
+            minHeight: isMobile ? 'auto' : '120px',
+            overscrollBehavior: 'contain',
+            paddingRight: isMobile ? '0' : '4px',
             paddingBottom: isMobile ? '6px' : '0'
           }}>
             {sidebarClassrooms.map((cls, idx) => {
@@ -353,9 +375,89 @@ export default function TeacherStreamTab({
                             {postedLabel || 'Recently'}
                           </div>
                         </div>
-                        <button className="vt-icon-btn" onClick={openItem} title={isMaterial ? 'Open in Materials' : 'Open in Classwork'} style={smallIconBtnStyle}>
-                          <MoreHorizontal size={18} />
-                        </button>
+                        <div style={{ position: 'relative' }} onClick={(e) => e.stopPropagation()}>
+                          <button
+                            type="button"
+                            className="vt-icon-btn"
+                            onClick={(e) => {
+                              e.stopPropagation();
+                              setOpenMenuId(prev => (prev === item.id ? null : item.id));
+                            }}
+                            title="More actions"
+                            style={smallIconBtnStyle}
+                          >
+                            <MoreHorizontal size={18} />
+                          </button>
+                          {openMenuId === item.id && (
+                            <div
+                              style={{
+                                position: 'absolute',
+                                top: '100%',
+                                right: 0,
+                                marginTop: '6px',
+                                minWidth: '185px',
+                                backgroundColor: isDark ? '#1f2421' : '#ffffff',
+                                border: `1px solid ${ui.border}`,
+                                borderRadius: '10px',
+                                boxShadow: '0 12px 28px rgba(0, 0, 0, 0.22)',
+                                padding: '6px',
+                                zIndex: 120,
+                                display: 'flex',
+                                flexDirection: 'column',
+                                gap: '2px'
+                              }}
+                            >
+                              <button
+                                type="button"
+                                onClick={() => { setOpenMenuId(null); openItem(); }}
+                                style={{ display: 'flex', alignItems: 'center', gap: '8px', width: '100%', padding: '8px 10px', border: 'none', borderRadius: '7px', background: 'transparent', color: ui.text, fontSize: '0.82rem', fontWeight: 500, cursor: 'pointer', textAlign: 'left', fontFamily: 'inherit' }}
+                              >
+                                <ExternalLink size={14} />
+                                <span>{isMaterial ? 'Open in Materials' : 'Open in Classwork'}</span>
+                              </button>
+                              {!isClassroomArchivedState && typeof openModify === 'function' && (
+                                <button
+                                  type="button"
+                                  onClick={(e) => { setOpenMenuId(null); openModify(e, item); }}
+                                  style={{ display: 'flex', alignItems: 'center', gap: '8px', width: '100%', padding: '8px 10px', border: 'none', borderRadius: '7px', background: 'transparent', color: ui.text, fontSize: '0.82rem', fontWeight: 500, cursor: 'pointer', textAlign: 'left', fontFamily: 'inherit' }}
+                                >
+                                  <Edit3 size={14} />
+                                  <span>Edit</span>
+                                </button>
+                              )}
+                              {!isMaterial && typeof onOpenGrading === 'function' && (
+                                <button
+                                  type="button"
+                                  onClick={() => { setOpenMenuId(null); onOpenGrading(item); }}
+                                  style={{ display: 'flex', alignItems: 'center', gap: '8px', width: '100%', padding: '8px 10px', border: 'none', borderRadius: '7px', background: 'transparent', color: ui.text, fontSize: '0.82rem', fontWeight: 500, cursor: 'pointer', textAlign: 'left', fontFamily: 'inherit' }}
+                                >
+                                  <ClipboardCheck size={14} />
+                                  <span>View Submissions</span>
+                                </button>
+                              )}
+                              {!isMaterial && typeof onStartMonitoring === 'function' && (
+                                <button
+                                  type="button"
+                                  onClick={() => { setOpenMenuId(null); onStartMonitoring(item); }}
+                                  style={{ display: 'flex', alignItems: 'center', gap: '8px', width: '100%', padding: '8px 10px', border: 'none', borderRadius: '7px', background: 'transparent', color: ui.text, fontSize: '0.82rem', fontWeight: 500, cursor: 'pointer', textAlign: 'left', fontFamily: 'inherit' }}
+                                >
+                                  <Activity size={14} />
+                                  <span>Live Monitor</span>
+                                </button>
+                              )}
+                              {!isClassroomArchivedState && typeof handleDelete === 'function' && (
+                                <button
+                                  type="button"
+                                  onClick={(e) => { setOpenMenuId(null); handleDelete(e, item.id); }}
+                                  style={{ display: 'flex', alignItems: 'center', gap: '8px', width: '100%', padding: '8px 10px', border: 'none', borderRadius: '7px', background: 'transparent', color: '#ef4444', fontSize: '0.82rem', fontWeight: 500, cursor: 'pointer', textAlign: 'left', fontFamily: 'inherit' }}
+                                >
+                                  <Trash2 size={14} />
+                                  <span>Delete</span>
+                                </button>
+                              )}
+                            </div>
+                          )}
+                        </div>
                       </div>
 
                       <div style={{

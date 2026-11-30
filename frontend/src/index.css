@@ -845,23 +845,26 @@ html.dark .auth-container {
 
 /* Inline code highlight */
 code.inline-code-highlight,
-.jodit-wysiwyg code.inline-code-highlight {
-  background-color: #e2e8f0;
-  color: #0f172a;
+.jodit-wysiwyg code.inline-code-highlight,
+.rich-instruction-content code.inline-code-highlight {
+  background-color: #f1f5f9;
+  color: #0f766e;
   padding: 2px 7px;
   border-radius: 5px;
   font-family: 'JetBrains Mono', 'Fira Code', 'Consolas', monospace;
   font-size: 0.88em;
   border: 1px solid #cbd5e1;
+  box-decoration-break: clone;
+  -webkit-box-decoration-break: clone;
 }
 
 html.dark code.inline-code-highlight,
 body.dark code.inline-code-highlight,
 .dark code.inline-code-highlight,
 .jodit_theme_dark .jodit-wysiwyg code.inline-code-highlight {
-  background-color: #1e1e1e;
-  color: #a7f3d0;
-  border: 1px solid #3f3f46;
+  background-color: #18221e;
+  color: #6ee7b7;
+  border: 1px solid #2e4a3f;
 }
 
 /* Smooth focus ring for all interactive elements */
@@ -1184,7 +1187,7 @@ body.dark .jodit-dialog__footer,
 }
 
 .jodit-dialog__footer button,
-.jodit-ui-button {
+.jodit-dialog__footer .jodit-ui-button {
   border-radius: 8px !important;
   padding: 9px 18px !important;
   font-weight: 600 !important;
@@ -1197,17 +1200,79 @@ body.dark .jodit-dialog__footer,
 }
 
 body.dark .jodit-dialog__footer button,
-body.dark .jodit-ui-button,
+body.dark .jodit-dialog__footer .jodit-ui-button,
 .dark .jodit-dialog__footer button,
-.dark .jodit-ui-button {
+.dark .jodit-dialog__footer .jodit-ui-button {
   border: 1px solid #33403c !important;
   background-color: #222826 !important;
   color: #e5e7eb !important;
 }
 
 .jodit-dialog__footer button:hover,
-.jodit-ui-button:hover {
+.jodit-dialog__footer .jodit-ui-button:hover {
   background-color: #10b981 !important;
   border-color: #10b981 !important;
   color: #ffffff !important;
+}
+
+/* Jodit Color Picker / Brush Tabs (avoid clipping "Background" and white box artifacts) */
+.jodit-popup .jodit-tabs__buttons {
+  display: flex !important;
+  gap: 6px !important;
+  padding: 6px 8px !important;
+  border-bottom: 1px solid #e2e8f0;
+}
+
+.jodit-popup .jodit-tabs__buttons .jodit-ui-button {
+  padding: 6px 12px !important;
+  font-size: 0.82rem !important;
+  font-weight: 600 !important;
+  border-radius: 6px !important;
+  background: transparent !important;
+  border: 1px solid transparent !important;
+  white-space: nowrap !important;
+  width: auto !important;
+  min-width: fit-content !important;
+}
+
+.jodit-popup .jodit-tabs__buttons .jodit-ui-button_active_true,
+.jodit-popup .jodit-tabs__buttons .jodit-ui-button[aria-pressed="true"] {
+  background-color: rgba(16, 185, 129, 0.14) !important;
+  border-color: rgba(16, 185, 129, 0.45) !important;
+  color: #059669 !important;
+}
+
+body.dark .jodit-popup .jodit-tabs__buttons,
+.dark .jodit-popup .jodit-tabs__buttons {
+  border-bottom-color: #334155 !important;
+}
+
+body.dark .jodit-popup .jodit-tabs__buttons .jodit-ui-button,
+.dark .jodit-popup .jodit-tabs__buttons .jodit-ui-button {
+  color: #e2e8f0 !important;
+}
+
+body.dark .jodit-popup .jodit-tabs__buttons .jodit-ui-button_active_true,
+body.dark .jodit-popup .jodit-tabs__buttons .jodit-ui-button[aria-pressed="true"],
+.dark .jodit-popup .jodit-tabs__buttons .jodit-ui-button_active_true,
+.dark .jodit-popup .jodit-tabs__buttons .jodit-ui-button[aria-pressed="true"] {
+  background-color: rgba(16, 185, 129, 0.2) !important;
+  border-color: rgba(16, 185, 129, 0.5) !important;
+  color: #34d399 !important;
+}
+
+/* ========================================
+   LOW-SPEC HARDWARE PERFORMANCE MODE
+   Auto-enabled on <=4GB RAM / <=4 core laptops or via Settings toggle.
+   Eliminates expensive GPU blur & animation repaints without altering functionality.
+   ======================================== */
+html.low-spec-mode *,
+html.low-spec-mode *::before,
+html.low-spec-mode *::after {
+  backdrop-filter: none !important;
+  -webkit-backdrop-filter: none !important;
+  animation-duration: 0.01ms !important;
+  animation-iteration-count: 1 !important;
+  transition-duration: 0.01ms !important;
+  scroll-behavior: auto !important;
 }

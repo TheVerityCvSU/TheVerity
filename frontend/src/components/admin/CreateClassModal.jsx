@@ -1,5 +1,5 @@
 import { motion, AnimatePresence } from 'framer-motion';
-import { X, Search, Check } from 'lucide-react';
+import { X, Search, Check, ChevronDown } from 'lucide-react';
 
 export default function CreateClassModal({
   isOpen,
@@ -65,15 +65,29 @@ export default function CreateClassModal({
                   <span>Instructor (1 Assigned) *</span>
                   <span style={{ fontSize: '0.75rem', color: '#10b981', fontWeight: '700' }}>Fixed</span>
                 </label>
-                <select
-                  required
-                  value={newClass.instructor}
-                  onChange={e => setNewClass({ ...newClass, instructor: e.target.value })}
-                  style={{ ...styles.inputPill, cursor: 'pointer', appearance: 'auto' }}
-                >
-                  <option value="">Select Instructor...</option>
-                  {teacherOptions.map((t, idx) => <option key={idx} value={t}>{t}</option>)}
-                </select>
+                <div style={{ position: 'relative' }}>
+                  <select
+                    required
+                    value={newClass.instructor}
+                    onChange={e => setNewClass({ ...newClass, instructor: e.target.value })}
+                    style={{
+                      ...styles.inputPill,
+                      cursor: 'pointer',
+                      appearance: 'none',
+                      WebkitAppearance: 'none',
+                      MozAppearance: 'none',
+                      paddingRight: '40px'
+                    }}
+                  >
+                    <option value="">Select Instructor...</option>
+                    {teacherOptions.map((t, idx) => <option key={idx} value={t}>{t}</option>)}
+                  </select>
+                  <ChevronDown
+                    size={16}
+                    color={isDark ? '#94a3b8' : '#64748b'}
+                    style={{ position: 'absolute', right: '14px', top: '50%', transform: 'translateY(-50%)', pointerEvents: 'none' }}
+                  />
+                </div>
               </div>
 
               {/* Add Students Section */}
@@ -88,13 +102,14 @@ export default function CreateClassModal({
                 </div>
 
                 {/* Student Search */}
-                <div style={{ ...styles.searchPill, flex: 'none', maxWidth: '320px', marginBottom: '8px', padding: '6px 14px' }}>
-                  <Search size={14} color={muted} />
+                <div style={{ ...styles.searchPill, flex: 'none', maxWidth: '320px', marginBottom: '8px', padding: '7px 14px' }}>
+                  <Search size={14} color={muted} style={{ flexShrink: 0 }} />
                   <input
+                    className="search-clean-input"
                     value={createStudentQuery}
                     onChange={e => setCreateStudentQuery(e.target.value)}
                     placeholder="Filter registered students..."
-                    style={{ ...styles.searchInput, fontSize: '0.82rem' }}
+                    style={{ ...styles.searchInput, fontSize: '0.82rem', border: 'none', outline: 'none', background: 'transparent' }}
                   />
                 </div>
 

@@ -3,6 +3,8 @@ import '../utils/monaco/monacoConfig.js';
 import Editor from '@monaco-editor/react';
 import { useMediaQuery } from '../hooks/useMediaQuery';
 import { useDarkMode } from '../hooks/useDarkMode';
+import { useLowSpecMode } from '../hooks/useLowSpecMode';
+import { getPerformanceMonacoOverrides } from '../utils/monaco/compilerMonacoOptions';
 import { getStudentGrade } from '../utils/gradeUtils';
 import { getTeacherViewTheme } from '../utils/teacherViewTheme';
 import { saveTeacherGrade } from '../utils/teacherGradeService';
@@ -29,6 +31,7 @@ export default function TeacherView({
   mode = 'live'
 }) {
   const { isDark, toggle: toggleDarkMode } = useDarkMode();
+  const { isLowSpec } = useLowSpecMode();
   const theme = useMemo(() => getTeacherViewTheme(isDark), [isDark]);
 
   const isCompact = useMediaQuery('(max-width: 1023px)');
@@ -186,6 +189,15 @@ export default function TeacherView({
         handleStopCode={socketHook.handleStopCode}
         setShowGradeModal={setShowGradeModal}
         setShowSettingsModal={setShowSettingsModal}
+        warningsCount={
+          roster.activeStudent?.id || roster.activeStudent?.name
+            ? warnings.activeStudentWarnings.length
+            : warnings.allLogs.length
+        }
+        onOpenWarningsTab={() => {
+          setSidebarOpen(true);
+          setSidebarTab('warnings');
+        }}
       />
 
       <div
@@ -248,7 +260,8 @@ export default function TeacherView({
                 value={displayCode}
                 options={{
                   fontSize: editorFontSize,
-                  minimap: { enabled: (windowWidth || 1200) >= 1200 },
+                  minimap: { enabled: !isLowSpec && (windowWidth || 1200) >= 1200 },
+                  ...getPerformanceMonacoOverrides(isLowSpec),
                   readOnly: true,
                   automaticLayout: true,
                   wordWrap: 'on',

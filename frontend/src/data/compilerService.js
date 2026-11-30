@@ -1,6 +1,19 @@
 import { io } from 'socket.io-client';
 import { getCompilerSocketUrl, LOCAL_DEV_API_URL, isElectronApp } from './api';
 
+let cachedCompilerSecretPromise = null;
+export async function getLocalCompilerSecret() {
+  if (typeof window === 'undefined' || typeof window.electronAPI?.getLocalCompilerSecret !== 'function') {
+    return '';
+  }
+  if (!cachedCompilerSecretPromise) {
+    cachedCompilerSecretPromise = Promise.resolve(window.electronAPI.getLocalCompilerSecret())
+      .then((val) => (typeof val === 'string' ? val : ''))
+      .catch(() => '');
+  }
+  return cachedCompilerSecretPromise;
+}
+
 export const DEFAULT_CSHARP =
   'using System;\n\nclass Program {\n    static void Main(string[] args) {\n        Console.WriteLine("Hello, World!");\n    }\n}';
 
@@ -40,14 +53,15 @@ export function persistExtraFiles(files) {
 /**
  * Executes C# test cases over socket.io connection.
  */
-export function executeTestCasesSocket({ code, extraFiles, testCases, storedUser, token, onResults, onError }) {
-  const strictLocal = typeof window !== 'undefined' && (isElectronApp() || Boolean(window.electronAPI) || ['localhost', '127.0.0.1', '::1'].includes(window.location?.hostname || ''));
+export async function executeTestCasesSocket({ code, extraFiles, testCases, storedUser, token, onResults, onError }) {
+  const strictLocal = typeof window !== 'undefined' && (isElectronApp() || Boolean(window.electronAPI));
   const targetUrl = strictLocal ? (LOCAL_DEV_API_URL || 'http://localhost:3001') : getCompilerSocketUrl();
+  const localCompilerSecret = strictLocal ? await getLocalCompilerSecret() : '';
 
   const socket = io(targetUrl, {
     timeout: 5000,
     transports: ['websocket', 'polling'],
-    auth: { token },
+    auth: { token, ...(localCompilerSecret ? { localCompilerSecret } : {}) },
   });
 
   const cleanup = () => {
@@ -73,6 +87,7 @@ export function executeTestCasesSocket({ code, extraFiles, testCases, storedUser
       username: storedUser?.name || 'CompilerView',
       room: 'sandbox',
       token,
+      ...(localCompilerSecret ? { localCompilerSecret } : {}),
       user: storedUser || { id: 1, name: 'CompilerView', role: 'Student' },
     });
   });

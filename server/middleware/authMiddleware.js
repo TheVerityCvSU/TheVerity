@@ -25,25 +25,36 @@ function createAuthMiddleware({ JWT_SECRET, IS_RENDER_CLOUD, db = null }) {
     };
 
     const isIpWhitelisted = (ip) => {
-        const rawAllowed = (process.env.ADMIN_ALLOWED_IPS || '').trim();
+        const rawAllowed = (process.env.ADMIN_ALLOWED_IPS || '').trim().replace(/^["']|["']$/g, '');
         if (!rawAllowed || rawAllowed.includes('*')) {
             return true;
         }
-        if (!ip) return true;
-        const cleanIp = String(ip).replace(/^::ffff:/i, '');
-        const allowedEnv = rawAllowed.split(',').map(s => s.trim()).filter(Boolean);
-        const defaultAllowed = ['127.0.0.1', '::1', 'localhost', '192.168.8.115', '131.226.102.72'];
-        if (defaultAllowed.includes(cleanIp) || allowedEnv.includes(cleanIp)) {
+        const cleanIp = String(ip || '').replace(/^::ffff:/i, '').trim();
+        if (!cleanIp) return false;
+        const allowedEnv = rawAllowed
+            .split(',')
+            .map(s => s.trim().replace(/^["']|["']$/g, '').replace(/^::ffff:/i, ''))
+            .filter(Boolean);
+        if (allowedEnv.includes(cleanIp)) {
             return true;
         }
-        if (/^(192\.168\.|10\.|172\.(1[6-9]|2\d|3[0-1])\.)/.test(cleanIp)) {
+        if (!IS_RENDER_CLOUD && (cleanIp === '127.0.0.1' || cleanIp === '::1' || cleanIp === 'localhost')) {
             return true;
         }
         return false;
     };
 
     const adminIpWhitelist = (req, res, next) => {
-        let clientIp = req.ip || req.socket?.remoteAddress || req.connection?.remoteAddress;
+        let clientIp = '';
+        if (IS_RENDER_CLOUD || process.env.TRUST_PROXY === 'true') {
+            const xff = req.headers?.['x-forwarded-for'];
+            if (typeof xff === 'string' && xff.trim()) {
+                clientIp = xff.split(',')[0].trim();
+            }
+        }
+        if (!clientIp) {
+            clientIp = req.ip || req.socket?.remoteAddress || req.connection?.remoteAddress || '';
+        }
         if (typeof clientIp === 'string' && clientIp.includes(',')) {
             clientIp = clientIp.split(',')[0].trim();
         }
@@ -82,7 +93,7 @@ function createAuthMiddleware({ JWT_SECRET, IS_RENDER_CLOUD, db = null }) {
         const clientIp = req.ip || req.connection?.remoteAddress || 'unknown';
         const rawId = String(req.body?.email || req.body?.username || req.body?.identifier || '').trim().toLowerCase();
         const now = Date.now();
-        const windowMs = 15 * 60 * 1000;
+        const windowMs = 10 * 60 * 1000;
 
         const ipKey = `ip:${clientIp}`;
         const ipRec = userLoginAttempts.get(ipKey) || { count: 0, resetTime: now + windowMs };
@@ -105,7 +116,7 @@ function createAuthMiddleware({ JWT_SECRET, IS_RENDER_CLOUD, db = null }) {
                 acctRec.count = 0;
                 acctRec.resetTime = now + windowMs;
             }
-            if (acctRec.count >= 8) {
+            if (acctRec.count >= 5) {
                 const remainingMinutes = Math.ceil((acctRec.resetTime - now) / 60000);
                 return res.status(429).json({
                     message: `Too many failed login attempts for this account. Please wait ${remainingMinutes} minute(s).`
@@ -166,8 +177,8 @@ function createAuthMiddleware({ JWT_SECRET, IS_RENDER_CLOUD, db = null }) {
                 if (!row) {
                     return res.status(401).json({ message: 'Account no longer exists. Please sign in again.' });
                 }
-                const statusLower = String(row.status || 'Active').toLowerCase();
-                if (statusLower === 'disabled' || statusLower === 'suspended' || statusLower === 'pending') {
+                const statusLower = String(row.status || 'Active').trim().toLowerCase();
+                if (statusLower === 'disabled' || statusLower === 'suspended' || statusLower === 'inactive' || statusLower === 'pending') {
                     return res.status(403).json({ message: `Account is ${statusLower}. Access denied.` });
                 }
                 req.user = user;

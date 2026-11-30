@@ -64,6 +64,8 @@ export default function StudentDashboard({
     joinError,
     setJoinError,
     isJoining,
+    joinSuccessMessage,
+    setJoinSuccessMessage,
     handleJoinClass,
   } = useStudentClassrooms({ currentUser, socket });
 
@@ -311,6 +313,32 @@ export default function StudentDashboard({
         onCancel={() => setArchiveClassConfirm(null)}
         onConfirm={handleExecuteArchiveClass}
       />
+
+      {joinSuccessMessage && (
+        <div
+          onClick={() => setJoinSuccessMessage('')}
+          style={{
+            position: 'fixed',
+            bottom: isMobile ? '84px' : '28px',
+            right: '24px',
+            zIndex: 9999,
+            backgroundColor: '#10b981',
+            color: '#ffffff',
+            padding: '12px 20px',
+            borderRadius: '12px',
+            boxShadow: '0 10px 25px rgba(16, 185, 129, 0.35)',
+            fontWeight: '600',
+            fontSize: '0.92rem',
+            cursor: 'pointer',
+            display: 'flex',
+            alignItems: 'center',
+            gap: '8px'
+          }}
+        >
+          <span>✓</span>
+          <span>{joinSuccessMessage}</span>
+        </div>
+      )}
     </motion.div>
   );
 }

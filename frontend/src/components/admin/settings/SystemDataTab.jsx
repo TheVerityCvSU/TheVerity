@@ -1,6 +1,6 @@
 import { useState, useEffect } from 'react';
 import { motion, AnimatePresence } from 'framer-motion';
-import { Database, Clipboard, Download, Server, RefreshCw, Check, Globe, Wifi } from 'lucide-react';
+import { Database, Clipboard, Download, Server, RefreshCw, Check, Globe, Wifi, ChevronDown } from 'lucide-react';
 import { tabVariants } from '../../../data/adminSettings';
 import { Toggle } from './SettingControls';
 import { 
@@ -165,19 +165,41 @@ export default function SystemDataTab({ data, onChange, currentUserName = 'Admin
           <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(240px, 1fr))', gap: '16px' }}>
             <div>
               <label style={styles.label}>Delete Archived Classes Older Than:</label>
-              <select value={data.retentionPeriod} onChange={e => update('retentionPeriod', e.target.value)} style={styles.select}>
-                <option value="1 Year">1 Year</option>
-                <option value="3 Years">3 Years</option>
-                <option value="Never">Never (Retain indefinitely)</option>
-              </select>
+              <div style={{ position: 'relative' }}>
+                <select
+                  value={data.retentionPeriod}
+                  onChange={e => update('retentionPeriod', e.target.value)}
+                  style={{ ...styles.select, appearance: 'none', WebkitAppearance: 'none', MozAppearance: 'none', paddingRight: '40px' }}
+                >
+                  <option value="1 Year">1 Year</option>
+                  <option value="3 Years">3 Years</option>
+                  <option value="Never">Never (Retain indefinitely)</option>
+                </select>
+                <ChevronDown
+                  size={16}
+                  color={T.muted}
+                  style={{ position: 'absolute', right: '14px', top: '50%', transform: 'translateY(-50%)', pointerEvents: 'none' }}
+                />
+              </div>
             </div>
             <div>
               <label style={styles.label}>Auto-Archive Audit Logs:</label>
-              <select value={data.autoArchiveAuditLogs} onChange={e => update('autoArchiveAuditLogs', e.target.value)} style={styles.select}>
-                <option value="7 Days">After 7 Days</option>
-                <option value="30 Days">After 30 Days</option>
-                <option value="Never">Never</option>
-              </select>
+              <div style={{ position: 'relative' }}>
+                <select
+                  value={data.autoArchiveAuditLogs}
+                  onChange={e => update('autoArchiveAuditLogs', e.target.value)}
+                  style={{ ...styles.select, appearance: 'none', WebkitAppearance: 'none', MozAppearance: 'none', paddingRight: '40px' }}
+                >
+                  <option value="7 Days">After 7 Days</option>
+                  <option value="30 Days">After 30 Days</option>
+                  <option value="Never">Never</option>
+                </select>
+                <ChevronDown
+                  size={16}
+                  color={T.muted}
+                  style={{ position: 'absolute', right: '14px', top: '50%', transform: 'translateY(-50%)', pointerEvents: 'none' }}
+                />
+              </div>
             </div>
           </div>
         </div>

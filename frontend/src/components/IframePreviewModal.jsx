@@ -3,6 +3,8 @@ import { motion, AnimatePresence } from 'framer-motion';
 import {
   X,
   ExternalLink,
+  Copy,
+  Check,
   Download,
   FileText,
   Loader2,
@@ -14,6 +16,62 @@ import {
 import { resolveMediaUrl } from '../utils/mediaUrl';
 import { triggerDirectDownload } from '../utils/downloadFile';
 import { renderAsync } from 'docx-preview';
+
+function getYouTubeEmbedUrl(rawUrl) {
+  if (!rawUrl || !/^https?:\/\//i.test(rawUrl)) return null;
+  try {
+    const parsed = new URL(rawUrl);
+    const host = parsed.hostname.replace(/^www\./i, '').toLowerCase();
+    let videoId = '';
+
+    if (host === 'youtu.be') {
+      videoId = parsed.pathname.split('/').filter(Boolean)[0] || '';
+    } else if (host === 'youtube.com' || host === 'm.youtube.com' || host === 'youtube-nocookie.com') {
+      const parts = parsed.pathname.split('/').filter(Boolean);
+      if (parsed.pathname === '/watch') {
+        videoId = parsed.searchParams.get('v') || '';
+      } else if (parts[0] === 'embed' || parts[0] === 'shorts' || parts[0] === 'live') {
+        videoId = parts[1] || '';
+      }
+    }
+
+    if (!videoId || !/^[a-zA-Z0-9_-]{6,20}$/.test(videoId)) return null;
+    const tParam = parsed.searchParams.get('t') || parsed.searchParams.get('start') || '';
+    const startSec = tParam ? parseInt(String(tParam).replace(/s$/i, ''), 10) : NaN;
+    const query = Number.isFinite(startSec) && startSec > 0 ? `?start=${startSec}` : '';
+    return `https://www.youtube.com/embed/${videoId}${query}`;
+  } catch (_) {
+    return null;
+  }
+}
+
+async function copyTextToClipboard(text) {
+  if (!text) return false;
+  if (typeof navigator !== 'undefined' && navigator.clipboard?.writeText) {
+    try {
+      await navigator.clipboard.writeText(text);
+      return true;
+    } catch (_) { /* fallback below */ }
+  }
+  if (typeof document === 'undefined') return false;
+  try {
+    const textarea = document.createElement('textarea');
+    textarea.value = text;
+    textarea.setAttribute('readonly', '');
+    textarea.style.position = 'fixed';
+    textarea.style.top = '-9999px';
+    textarea.style.opacity = '0';
+    document.body.appendChild(textarea);
+    textarea.focus();
+    textarea.select();
+    textarea.setSelectionRange(0, textarea.value.length);
+    const ok = document.execCommand('copy');
+    document.body.removeChild(textarea);
+    return ok;
+  } catch (_) {
+    return false;
+  }
+}
 
 async function fetchUploadWithProxyFallback(targetUrl) {
   try {
@@ -77,6 +135,8 @@ export default function IframePreviewModal({ url, title, type, onClose, isDark: 
   const isText = cleanName.endsWith('.txt') || cleanName.endsWith('.csv') || cleanName.endsWith('.json') || cleanName.endsWith('.md') || cleanName.endsWith('.log') || cleanUrl.endsWith('.txt') || cleanUrl.endsWith('.json') || cleanUrl.endsWith('.md');
   const isImage = /\.(png|jpe?g|gif|webp|svg)$/i.test(cleanName) || /\.(png|jpe?g|gif|webp|svg)$/i.test(cleanUrl) || type === 'image';
   const isOffice = isDocx || isDoc || isPpt || isExcel;
+  const youtubeEmbedUrl = useMemo(() => getYouTubeEmbedUrl(resolvedUrl), [resolvedUrl]);
+  const iframePreviewUrl = youtubeEmbedUrl || resolvedUrl;
 
   // Type label badge
   let badgeLabel = 'Document';
@@ -87,6 +147,7 @@ export default function IframePreviewModal({ url, title, type, onClose, isDark: 
   else if (isExcel) badgeLabel = 'Excel Spreadsheet';
   else if (isText) badgeLabel = 'Text File';
   else if (isImage) badgeLabel = 'Image';
+  else if (youtubeEmbedUrl) badgeLabel = 'YouTube Video';
   else if (type === 'link') badgeLabel = 'External Link';
 
   // DOCX In-Memory Rendering
@@ -165,8 +226,18 @@ export default function IframePreviewModal({ url, title, type, onClose, isDark: 
     return () => { document.body.style.overflow = orig; };
   }, []);
 
+  const [copied, setCopied] = useState(false);
+  const copyTimerRef = useRef(null);
+
+  useEffect(() => {
+    return () => {
+      if (copyTimerRef.current) clearTimeout(copyTimerRef.current);
+    };
+  }, []);
+
   const isUploadedFile = cleanUrl.includes('/uploads/');
-  const isDownloadable = isPdf || isOffice || isText || isImage || isUploadedFile || type !== 'link';
+  const isExternalLink = Boolean(youtubeEmbedUrl) || type === 'link' || (!isPdf && !isOffice && !isText && !isImage && !isUploadedFile);
+  const isDownloadable = !isExternalLink;
 
   const handleDownload = (e) => {
     if (e && e.stopPropagation) e.stopPropagation();
@@ -174,10 +245,18 @@ export default function IframePreviewModal({ url, title, type, onClose, isDark: 
     triggerDirectDownload(resolvedUrl, downloadName);
   };
 
-  const handleOpenExternal = (e) => {
+  const handleCopyLink = async (e) => {
     if (e && e.stopPropagation) e.stopPropagation();
     if (!resolvedUrl || !(/^(?:https?:\/\/|\/)/i.test(resolvedUrl))) return;
-    window.open(resolvedUrl, '_blank', 'noopener,noreferrer');
+    const textToCopy = resolvedUrl.startsWith('/') && typeof window !== 'undefined'
+      ? `${window.location.origin}${resolvedUrl}`
+      : resolvedUrl;
+    const ok = await copyTextToClipboard(textToCopy);
+    if (ok) {
+      setCopied(true);
+      if (copyTimerRef.current) clearTimeout(copyTimerRef.current);
+      copyTimerRef.current = setTimeout(() => setCopied(false), 2000);
+    }
   };
 
   // Determine Office online viewer URL if public
@@ -247,10 +326,11 @@ export default function IframePreviewModal({ url, title, type, onClose, isDark: 
 
           {!isDownloadable && (
             <button
-              onClick={handleOpenExternal}
+              type="button"
+              onClick={handleCopyLink}
               style={{
-                background: 'rgba(255,255,255,0.12)',
-                border: '1px solid rgba(255,255,255,0.2)',
+                background: copied ? 'rgba(16, 185, 129, 0.35)' : 'rgba(255,255,255,0.12)',
+                border: copied ? '1px solid rgba(16, 185, 129, 0.7)' : '1px solid rgba(255,255,255,0.2)',
                 borderRadius: '8px',
                 padding: '10px 14px',
                 color: 'white',
@@ -263,12 +343,12 @@ export default function IframePreviewModal({ url, title, type, onClose, isDark: 
                 backdropFilter: 'blur(8px)',
                 transition: 'all 0.2s'
               }}
-              title="Open in new tab"
-              onMouseEnter={(e) => e.currentTarget.style.background = 'rgba(255,255,255,0.25)'}
-              onMouseLeave={(e) => e.currentTarget.style.background = 'rgba(255,255,255,0.12)'}
+              title="Copy link to clipboard"
+              onMouseEnter={(e) => { if (!copied) e.currentTarget.style.background = 'rgba(255,255,255,0.25)'; }}
+              onMouseLeave={(e) => { if (!copied) e.currentTarget.style.background = 'rgba(255,255,255,0.12)'; }}
             >
-              <ExternalLink size={18} />
-              <span>Open in Tab</span>
+              {copied ? <Check size={18} /> : <Copy size={18} />}
+              <span>{copied ? 'Copied!' : 'Copy Link'}</span>
             </button>
           )}
           
@@ -590,16 +670,16 @@ export default function IframePreviewModal({ url, title, type, onClose, isDark: 
               </div>
             )}
 
-            {/* 6. EXTERNAL WEB LINK / FALLBACK IFRAME */}
+            {/* 6. EXTERNAL WEB LINK / YOUTUBE / FALLBACK IFRAME */}
             {!isPdf && !isOffice && !isText && !isImage && (
-              resolvedUrl && /^(?:https?:\/\/|\/)/i.test(resolvedUrl) ? (
+              iframePreviewUrl && /^(?:https?:\/\/|\/)/i.test(iframePreviewUrl) ? (
                 <iframe
-                  src={resolvedUrl}
-                  sandbox="allow-scripts allow-same-origin allow-forms allow-popups"
-                  referrerPolicy="no-referrer"
+                  src={iframePreviewUrl}
+                  sandbox="allow-scripts allow-same-origin allow-forms allow-popups allow-presentation"
+                  referrerPolicy={youtubeEmbedUrl ? 'strict-origin-when-cross-origin' : 'no-referrer'}
                   style={{ width: '100%', height: '100%', border: 'none' }}
                   title={title || "Preview"}
-                  allow="fullscreen"
+                  allow="accelerometer; autoplay; clipboard-write; encrypted-media; gyroscope; picture-in-picture; fullscreen"
                 />
               ) : (
                 <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'center', height: '100%', color: isDark ? '#94a3b8' : '#64748b' }}>

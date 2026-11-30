@@ -62098,6 +62098,18 @@ var require_cloudSync = __commonJS({
                 deleted_at TEXT NOT NULL,
                 PRIMARY KEY (table_name, record_key)
             );
+            CREATE TABLE IF NOT EXISTS proctor_session_logs (
+                id INTEGER PRIMARY KEY AUTOINCREMENT,
+                classroom_id TEXT,
+                assignment_id TEXT,
+                student_id TEXT,
+                student_name TEXT,
+                action TEXT,
+                message TEXT,
+                time TEXT,
+                color TEXT,
+                created_at TEXT DEFAULT CURRENT_TIMESTAMP
+            );
         `);
       } catch (_) {
       }
@@ -62900,6 +62912,53 @@ var require_cloudSync = __commonJS({
         } catch (settingsErr) {
           syncErrors.push(`system_settings: ${settingsErr.message}`);
           console.warn("[Cloud Sync] System settings sync notice:", settingsErr.message);
+        }
+        try {
+          const localLogs = activeSqlite.prepare(
+            "SELECT classroom_id, assignment_id, student_id, student_name, action, message, time, color, created_at FROM proctor_session_logs"
+          ).all();
+          const cloudLogsRes = await client.query(
+            "SELECT classroom_id, assignment_id, student_id, student_name, action, message, time, color, created_at FROM proctor_session_logs"
+          );
+          const cloudLogs = cloudLogsRes.rows || [];
+          const logKey = (l3) => `${l3.assignment_id || ""}|${String(l3.student_id || l3.student_name || "").trim().toLowerCase()}|${String(l3.action || "").trim().toLowerCase()}|${String(l3.time || "").trim().toLowerCase()}`;
+          const localLogKeys = new Set(localLogs.map(logKey));
+          const cloudLogKeys = new Set(cloudLogs.map(logKey));
+          for (const lL of localLogs) {
+            const k5 = logKey(lL);
+            if (!cloudLogKeys.has(k5)) {
+              await client.query(
+                `INSERT INTO proctor_session_logs (classroom_id, assignment_id, student_id, student_name, action, message, time, color)
+                         VALUES ($1, $2, $3, $4, $5, $6, $7, $8)`,
+                [lL.classroom_id || "none", lL.assignment_id || "none", lL.student_id || "", lL.student_name || "", lL.action || "", lL.message || "", lL.time || "", lL.color || "#ef4444"]
+              );
+              cloudLogKeys.add(k5);
+              pushedCount++;
+            }
+          }
+          const insLocalLog = activeSqlite.prepare(
+            "INSERT INTO proctor_session_logs (classroom_id, assignment_id, student_id, student_name, action, message, time, color) VALUES (?, ?, ?, ?, ?, ?, ?, ?)"
+          );
+          for (const cL of cloudLogs) {
+            const k5 = logKey(cL);
+            if (!localLogKeys.has(k5)) {
+              insLocalLog.run(
+                cL.classroom_id || "none",
+                cL.assignment_id || "none",
+                cL.student_id || "",
+                cL.student_name || "",
+                cL.action || "",
+                cL.message || "",
+                cL.time || "",
+                cL.color || "#ef4444"
+              );
+              localLogKeys.add(k5);
+              pulledCount++;
+            }
+          }
+        } catch (logsErr) {
+          syncErrors.push(`proctor_session_logs: ${logsErr.message}`);
+          console.warn("[Cloud Sync] Proctor logs sync notice:", logsErr.message);
         }
         lastSyncTime = Date.now();
         lastSyncErrors = syncErrors;
@@ -112037,24 +112096,32 @@ var require_authMiddleware = __commonJS({
         return true;
       };
       const isIpWhitelisted = (ip) => {
-        const rawAllowed = (process.env.ADMIN_ALLOWED_IPS || "").trim();
+        const rawAllowed = (process.env.ADMIN_ALLOWED_IPS || "").trim().replace(/^["']|["']$/g, "");
         if (!rawAllowed || rawAllowed.includes("*")) {
           return true;
         }
-        if (!ip) return true;
-        const cleanIp = String(ip).replace(/^::ffff:/i, "");
-        const allowedEnv = rawAllowed.split(",").map((s3) => s3.trim()).filter(Boolean);
-        const defaultAllowed = ["127.0.0.1", "::1", "localhost", "192.168.8.115", "131.226.102.72"];
-        if (defaultAllowed.includes(cleanIp) || allowedEnv.includes(cleanIp)) {
+        const cleanIp = String(ip || "").replace(/^::ffff:/i, "").trim();
+        if (!cleanIp) return false;
+        const allowedEnv = rawAllowed.split(",").map((s3) => s3.trim().replace(/^["']|["']$/g, "").replace(/^::ffff:/i, "")).filter(Boolean);
+        if (allowedEnv.includes(cleanIp)) {
           return true;
         }
-        if (/^(192\.168\.|10\.|172\.(1[6-9]|2\d|3[0-1])\.)/.test(cleanIp)) {
+        if (!IS_RENDER_CLOUD2 && (cleanIp === "127.0.0.1" || cleanIp === "::1" || cleanIp === "localhost")) {
           return true;
         }
         return false;
       };
       const adminIpWhitelist = (req, res, next) => {
-        let clientIp = req.ip || req.socket?.remoteAddress || req.connection?.remoteAddress;
+        let clientIp = "";
+        if (IS_RENDER_CLOUD2 || process.env.TRUST_PROXY === "true") {
+          const xff = req.headers?.["x-forwarded-for"];
+          if (typeof xff === "string" && xff.trim()) {
+            clientIp = xff.split(",")[0].trim();
+          }
+        }
+        if (!clientIp) {
+          clientIp = req.ip || req.socket?.remoteAddress || req.connection?.remoteAddress || "";
+        }
         if (typeof clientIp === "string" && clientIp.includes(",")) {
           clientIp = clientIp.split(",")[0].trim();
         }
@@ -112088,7 +112155,7 @@ var require_authMiddleware = __commonJS({
         const clientIp = req.ip || req.connection?.remoteAddress || "unknown";
         const rawId = String(req.body?.email || req.body?.username || req.body?.identifier || "").trim().toLowerCase();
         const now = Date.now();
-        const windowMs = 15 * 60 * 1e3;
+        const windowMs = 10 * 60 * 1e3;
         const ipKey = `ip:${clientIp}`;
         const ipRec = userLoginAttempts.get(ipKey) || { count: 0, resetTime: now + windowMs };
         if (now > ipRec.resetTime) {
@@ -112109,7 +112176,7 @@ var require_authMiddleware = __commonJS({
             acctRec.count = 0;
             acctRec.resetTime = now + windowMs;
           }
-          if (acctRec.count >= 8) {
+          if (acctRec.count >= 5) {
             const remainingMinutes = Math.ceil((acctRec.resetTime - now) / 6e4);
             return res.status(429).json({
               message: `Too many failed login attempts for this account. Please wait ${remainingMinutes} minute(s).`
@@ -112162,8 +112229,8 @@ var require_authMiddleware = __commonJS({
           if (!row) {
             return res.status(401).json({ message: "Account no longer exists. Please sign in again." });
           }
-          const statusLower = String(row.status || "Active").toLowerCase();
-          if (statusLower === "disabled" || statusLower === "suspended" || statusLower === "pending") {
+          const statusLower = String(row.status || "Active").trim().toLowerCase();
+          if (statusLower === "disabled" || statusLower === "suspended" || statusLower === "inactive" || statusLower === "pending") {
             return res.status(403).json({ message: `Account is ${statusLower}. Access denied.` });
           }
           req.user = user;
@@ -145742,6 +145809,17 @@ var require_auth = __commonJS({
       const clean = String(email || "").trim().toLowerCase();
       return EMAIL_FORMAT_REGEX.test(clean) && clean.endsWith(CVSU_EMAIL_DOMAIN);
     }
+    function getAccountAccessBlock(status) {
+      const statusLower = String(status || "Active").trim().toLowerCase();
+      if (statusLower === "pending") {
+        return "Your account is pending admin approval";
+      }
+      if (statusLower === "disabled" || statusLower === "suspended" || statusLower === "inactive") {
+        const label = statusLower === "inactive" ? "suspended" : statusLower;
+        return `Your account is ${label}. Please contact an administrator.`;
+      }
+      return null;
+    }
     function registerAuthRoutes2(app2, { db: db2, io: io2, JWT_SECRET: JWT_SECRET2, authMiddleware: authMiddleware2, settingsService: settingsService2 }) {
       const {
         adminLoginAttempts,
@@ -146151,11 +146229,9 @@ var require_auth = __commonJS({
             req.loginRateMeta?.recordFailure();
             return res.status(401).json({ message: "Invalid credentials. No account found with this email address." });
           }
-          if (user.status === "Pending") {
-            return res.status(403).json({ message: "Your account is pending admin approval" });
-          }
-          if (user.status === "Disabled" || user.status === "Suspended") {
-            return res.status(403).json({ message: `Your account is ${String(user.status).toLowerCase()}. Please contact an administrator.` });
+          const statusBlock = getAccountAccessBlock(user.status);
+          if (statusBlock) {
+            return res.status(403).json({ message: statusBlock });
           }
           req.loginRateMeta?.clearSuccess();
           user.lastLogin = (/* @__PURE__ */ new Date()).toISOString();
@@ -146208,8 +146284,9 @@ var require_auth = __commonJS({
             await db2.run("UPDATE admin_users SET password = ? WHERE id = ?", upgradedAdminPass, adminUser.id).catch(() => {
             });
           }
-          if (adminUser.status === "Suspended") {
-            return res.status(403).json({ message: "Admin account is suspended" });
+          const adminBlock = getAccountAccessBlock(adminUser.status);
+          if (adminBlock) {
+            return res.status(403).json({ message: adminBlock });
           }
           if (req.clientIp) adminLoginAttempts.delete(req.clientIp);
           adminUser.lastLogin = (/* @__PURE__ */ new Date()).toISOString();
@@ -146348,13 +146425,10 @@ var require_auth = __commonJS({
           }
           let user = await db2.get("SELECT * FROM users WHERE LOWER(email) = ?", cleanEmail);
           if (user) {
-            if (user.status === "Pending") {
-              emitGoogleRoom(sessionId, `google-login-error-${sessionId}`, { message: "Your account is pending admin approval" });
-              return res.send("<h2>Account Pending</h2><p>Your account is pending admin approval.</p>");
-            }
-            if (user.status === "Disabled" || user.status === "Suspended") {
-              emitGoogleRoom(sessionId, `google-login-error-${sessionId}`, { message: `Your account is ${String(user.status).toLowerCase()}. Please contact an administrator.` });
-              return res.send(`<h2>Account ${user.status}</h2><p>Your account is ${String(user.status).toLowerCase()}.</p>`);
+            const statusBlock = getAccountAccessBlock(user.status);
+            if (statusBlock) {
+              emitGoogleRoom(sessionId, `google-login-error-${sessionId}`, { message: statusBlock });
+              return res.send(`<h2>Account Access Restricted</h2><p>${statusBlock}</p>`);
             }
             if (user.password === "google_sso_user" && initialPass && initialPass.trim()) {
               user.password = hashPassword(initialPass.trim());
@@ -146501,8 +146575,9 @@ var require_auth = __commonJS({
           const initialPass = req.body.password && typeof req.body.password === "string" ? req.body.password.trim() : "";
           let user = await db2.get("SELECT * FROM users WHERE LOWER(email) = ?", cleanEmail);
           if (user) {
-            if (user.status === "Pending") {
-              return res.status(403).json({ message: "Your account is pending admin approval" });
+            const statusBlock = getAccountAccessBlock(user.status);
+            if (statusBlock) {
+              return res.status(403).json({ message: statusBlock });
             }
             if (user.password === "google_sso_user" && initialPass) {
               user.password = hashPassword(initialPass);
@@ -146793,16 +146868,88 @@ var require_users = __commonJS({
         if (req.params.email === "profile") return next();
         try {
           const email = decodeURIComponent(req.params.email);
-          const info = await db2.run("DELETE FROM users WHERE LOWER(email) = LOWER(?)", email);
+          const cleanEmail = email.trim().toLowerCase();
+          const existingUser = await db2.get("SELECT id, name, email, role FROM users WHERE LOWER(email) = ?", cleanEmail);
+          if (!existingUser) return res.status(404).json({ message: "User not found" });
+          const userId = existingUser.id;
+          const userName = (existingUser.name || "").trim();
+          const enrRows = await db2.all(
+            "SELECT classroom_id, student_email FROM enrollments WHERE LOWER(TRIM(student_email)) = ? OR (student_id IS NOT NULL AND CAST(student_id AS TEXT) = CAST(? AS TEXT))",
+            cleanEmail,
+            userId
+          ).catch(() => []);
+          const subRows = userName ? await db2.all("SELECT assignment_id, student_name FROM submissions WHERE LOWER(TRIM(student_name)) = LOWER(?)", userName).catch(() => []) : [];
+          const gradeRows = await db2.all(
+            "SELECT assignment_id, student_id FROM grades WHERE CAST(student_id AS TEXT) = CAST(? AS TEXT) OR LOWER(TRIM(student_id)) = ? OR (? != '' AND LOWER(TRIM(student_id)) = LOWER(?))",
+            userId,
+            cleanEmail,
+            userName,
+            userName
+          ).catch(() => []);
+          await db2.run(
+            "DELETE FROM enrollments WHERE LOWER(TRIM(student_email)) = ? OR (student_id IS NOT NULL AND CAST(student_id AS TEXT) = CAST(? AS TEXT))",
+            cleanEmail,
+            userId
+          ).catch(() => {
+          });
+          if (userName) {
+            await db2.run("DELETE FROM submissions WHERE LOWER(TRIM(student_name)) = LOWER(?)", userName).catch(() => {
+            });
+          }
+          await db2.run(
+            "DELETE FROM grades WHERE CAST(student_id AS TEXT) = CAST(? AS TEXT) OR LOWER(TRIM(student_id)) = ? OR (? != '' AND LOWER(TRIM(student_id)) = LOWER(?))",
+            userId,
+            cleanEmail,
+            userName,
+            userName
+          ).catch(() => {
+          });
+          await db2.run(
+            "DELETE FROM proctor_logs WHERE LOWER(TRIM(student_email)) = ? OR (student_id IS NOT NULL AND CAST(student_id AS TEXT) = CAST(? AS TEXT))",
+            cleanEmail,
+            userId
+          ).catch(() => {
+          });
+          await db2.run(
+            "DELETE FROM security_flags WHERE CAST(student_id AS TEXT) = CAST(? AS TEXT) OR (? != '' AND LOWER(TRIM(student_name)) = LOWER(?))",
+            userId,
+            userName,
+            userName
+          ).catch(() => {
+          });
+          await db2.run("DELETE FROM otp_verifications WHERE LOWER(email) = ?", cleanEmail).catch(() => {
+          });
+          await db2.run("DELETE FROM user_notification_preferences WHERE LOWER(user_email) = ?", cleanEmail).catch(() => {
+          });
+          const info = await db2.run("DELETE FROM users WHERE LOWER(email) = ?", cleanEmail);
           if (info.changes === 0) return res.status(404).json({ message: "User not found" });
-          await db2.recordSyncDeletion("users", email.trim().toLowerCase());
+          for (const en of enrRows || []) {
+            const em = (en?.student_email || cleanEmail).trim().toLowerCase();
+            if (en?.classroom_id != null && em) {
+              await db2.recordSyncDeletion("enrollments", `${en.classroom_id}_${em}`).catch(() => {
+              });
+            }
+          }
+          for (const sb of subRows || []) {
+            if (sb?.assignment_id != null && sb?.student_name) {
+              await db2.recordSyncDeletion("submissions", `${sb.assignment_id}_${String(sb.student_name).trim().toLowerCase()}`).catch(() => {
+              });
+            }
+          }
+          for (const gr of gradeRows || []) {
+            if (gr?.assignment_id != null && gr?.student_id != null) {
+              await db2.recordSyncDeletion("grades", `${gr.assignment_id}_${String(gr.student_id).trim().toLowerCase()}`).catch(() => {
+              });
+            }
+          }
+          await db2.recordSyncDeletion("users", cleanEmail);
           try {
             io2.to("role:admin").emit("users_updated");
             io2.to("role:admin").emit("admin_stats_update");
             db2.triggerSync();
           } catch (_) {
           }
-          res.status(200).json({ message: "User deleted" });
+          res.status(200).json({ message: "User and associated records permanently deleted" });
         } catch (e6) {
           res.status(500).json({ message: e6.message });
         }
@@ -146817,6 +146964,7 @@ var require_users = __commonJS({
           try {
             io2.to("role:admin").emit("users_updated");
             io2.to("role:admin").emit("admin_stats_update");
+            db2.triggerSync();
           } catch (_) {
           }
           res.status(200).json({ message: "User status updated" });
@@ -147716,6 +147864,10 @@ var require_classrooms = __commonJS({
           const cwRows = await db2.all("SELECT id FROM classwork WHERE classroom_id = ?", id).catch(() => []);
           const annRows = await db2.all("SELECT id FROM announcements WHERE classroom_id = ?", id).catch(() => []);
           const enrRows = await db2.all("SELECT student_email FROM enrollments WHERE classroom_id = ?", id).catch(() => []);
+          const subRows = await db2.all("SELECT assignment_id, student_name FROM submissions WHERE assignment_id IN (SELECT id FROM classwork WHERE classroom_id = ?)", id).catch(() => []);
+          const gradeRows = await db2.all("SELECT assignment_id, student_id FROM grades WHERE assignment_id IN (SELECT id FROM classwork WHERE classroom_id = ?)", id).catch(() => []);
+          await db2.run("DELETE FROM proctor_logs WHERE CAST(classroom_id AS TEXT) = ? OR assignment_id IN (SELECT id FROM classwork WHERE classroom_id = ?)", String(id), id).catch(() => {
+          });
           await db2.run("DELETE FROM submissions WHERE assignment_id IN (SELECT id FROM classwork WHERE classroom_id = ?)", id).catch(() => {
           });
           await db2.run("DELETE FROM grades WHERE assignment_id IN (SELECT id FROM classwork WHERE classroom_id = ?)", id).catch(() => {
@@ -147727,6 +147879,16 @@ var require_classrooms = __commonJS({
           await db2.run("DELETE FROM announcements WHERE classroom_id = ?", id).catch(() => {
           });
           await db2.run("DELETE FROM classrooms WHERE id = ?", id);
+          for (const sb of subRows || []) {
+            if (sb?.assignment_id != null && sb?.student_name) {
+              await db2.recordSyncDeletion("submissions", `${sb.assignment_id}_${String(sb.student_name).trim().toLowerCase()}`);
+            }
+          }
+          for (const gr of gradeRows || []) {
+            if (gr?.assignment_id != null && gr?.student_id != null) {
+              await db2.recordSyncDeletion("grades", `${gr.assignment_id}_${String(gr.student_id).trim().toLowerCase()}`);
+            }
+          }
           for (const cw of cwRows || []) await db2.recordSyncDeletion("classwork", String(cw.id));
           for (const ann of annRows || []) await db2.recordSyncDeletion("announcements", String(ann.id));
           for (const en of enrRows || []) {
@@ -148382,7 +148544,7 @@ var require_submissions = __commonJS({
             logs = await db2.all(
               `SELECT * FROM proctor_session_logs 
                      WHERE (assignment_id = ? OR CAST(assignment_id AS TEXT) = ?) 
-                       AND (classroom_id = ? OR CAST(classroom_id AS TEXT) = ? OR classroom_id IS NULL) 
+                       AND (classroom_id = ? OR CAST(classroom_id AS TEXT) = ? OR classroom_id IS NULL OR classroom_id = 'none' OR classroom_id = 'default' OR classroom_id = '') 
                      ORDER BY id ASC`,
               assignmentId,
               assignmentId,
@@ -148398,6 +148560,40 @@ var require_submissions = __commonJS({
               assignmentId
             ).catch(() => []);
           }
+          res.status(200).json({ logs: logs || [] });
+        } catch (e6) {
+          res.status(500).json({ message: e6.message });
+        }
+      });
+      app2.get("/proctor-logs/:assignmentId/self", authenticateToken, requireRole("Student"), async (req, res) => {
+        try {
+          if (!await checkAssignmentAccess(req, req.params.assignmentId)) {
+            return res.status(403).json({ message: "Access denied" });
+          }
+          const assignmentId = String(req.params.assignmentId);
+          const classroomId = req.query.classroomId ? String(req.query.classroomId) : null;
+          const canonical = await resolveCanonicalStudent(req.user);
+          const candidates = Array.from(new Set([
+            req.user?.id != null ? String(req.user.id) : "",
+            req.user?.name,
+            req.user?.email,
+            canonical?.canonicalId != null ? String(canonical.canonicalId) : "",
+            canonical?.canonicalName,
+            ...Array.isArray(canonical?.aliases) ? canonical.aliases : []
+          ].filter(Boolean).map((v) => String(v).trim().toLowerCase())));
+          if (candidates.length === 0) return res.status(200).json({ logs: [] });
+          const ph = candidates.map(() => "?").join(", ");
+          const hasCId = classroomId && classroomId !== "none" && classroomId !== "undefined" && classroomId !== "default";
+          const sql = hasCId ? `SELECT * FROM proctor_session_logs
+                   WHERE (assignment_id = ? OR CAST(assignment_id AS TEXT) = ?)
+                     AND (classroom_id = ? OR CAST(classroom_id AS TEXT) = ? OR classroom_id IS NULL OR classroom_id = 'none' OR classroom_id = 'default' OR classroom_id = '')
+                     AND (LOWER(TRIM(student_id)) IN (${ph}) OR LOWER(TRIM(student_name)) IN (${ph}))
+                   ORDER BY id ASC` : `SELECT * FROM proctor_session_logs
+                   WHERE (assignment_id = ? OR CAST(assignment_id AS TEXT) = ?)
+                     AND (LOWER(TRIM(student_id)) IN (${ph}) OR LOWER(TRIM(student_name)) IN (${ph}))
+                   ORDER BY id ASC`;
+          const params = hasCId ? [assignmentId, assignmentId, classroomId, classroomId, ...candidates, ...candidates] : [assignmentId, assignmentId, ...candidates, ...candidates];
+          const logs = await db2.all(sql, ...params).catch(() => []);
           res.status(200).json({ logs: logs || [] });
         } catch (e6) {
           res.status(500).json({ message: e6.message });
@@ -149155,6 +149351,14 @@ var require_registerSocketHandlers = __commonJS({
       const providedDigest = crypto2.createHash("sha256").update(provided, "utf8").digest();
       return crypto2.timingSafeEqual(expectedDigest, providedDigest);
     }
+    function isValidLocalCompilerSecret(providedSecret) {
+      const expected = (process.env.VERITY_LOCAL_COMPILER_SECRET || "").trim();
+      const provided = typeof providedSecret === "string" ? providedSecret.trim() : "";
+      if (!expected || !provided) return false;
+      const expectedDigest = crypto2.createHash("sha256").update(expected, "utf8").digest();
+      const providedDigest = crypto2.createHash("sha256").update(provided, "utf8").digest();
+      return crypto2.timingSafeEqual(expectedDigest, providedDigest);
+    }
     function registerSocketHandlers2(io2, {
       db: db2,
       IS_RENDER_CLOUD: IS_RENDER_CLOUD2,
@@ -149210,18 +149414,23 @@ var require_registerSocketHandlers = __commonJS({
         if (cur <= 1) activeCompilesByUser.delete(userKey);
         else activeCompilesByUser.set(userKey, cur - 1);
       };
-      const isSocketUserActiveInDb = async (verifiedUser) => {
-        if (!verifiedUser) return false;
+      const getSocketUserDbState = async (verifiedUser) => {
+        if (!verifiedUser) return { exists: false, active: false };
         const roleLower = String(verifiedUser.role || "").toLowerCase();
-        const tbl = roleLower === "admin" ? "admin_users" : "users";
+        const tables = roleLower === "admin" ? ["admin_users", "users"] : ["users"];
         const lookupEmail = String(verifiedUser.email || "").trim().toLowerCase();
         try {
-          const row = lookupEmail ? await db2.get(`SELECT id, status FROM ${tbl} WHERE id = ? OR LOWER(email) = ?`, verifiedUser.id ?? -1, lookupEmail) : await db2.get(`SELECT id, status FROM ${tbl} WHERE id = ?`, verifiedUser.id ?? -1);
-          if (!row) return false;
-          const statusLower = String(row.status || "Active").toLowerCase();
-          return statusLower !== "disabled" && statusLower !== "suspended" && statusLower !== "pending";
+          let row = null;
+          for (const tbl of tables) {
+            row = lookupEmail ? await db2.get(`SELECT id, status FROM ${tbl} WHERE id = ? OR LOWER(email) = ?`, verifiedUser.id ?? -1, lookupEmail) : await db2.get(`SELECT id, status FROM ${tbl} WHERE id = ?`, verifiedUser.id ?? -1);
+            if (row) break;
+          }
+          if (!row) return { exists: false, active: false };
+          const statusLower = String(row.status || "Active").trim().toLowerCase();
+          const active = statusLower !== "disabled" && statusLower !== "suspended" && statusLower !== "inactive" && statusLower !== "pending";
+          return { exists: true, active };
         } catch (_) {
-          return true;
+          return { exists: true, active: true };
         }
       };
       const joinSocketRoleRooms = (targetSocket, user) => {
@@ -149233,15 +149442,25 @@ var require_registerSocketHandlers = __commonJS({
       };
       io2.use(async (socket, next) => {
         const token = socket.handshake.auth?.token || socket.handshake.query?.token;
+        let tokenBlockedByStatus = false;
         if (token) {
           const user = verifySessionToken(token);
-          if (user && await isSocketUserActiveInDb(user)) {
-            socket.user = user;
-            joinSocketRoleRooms(socket, user);
+          if (user) {
+            const dbState = await getSocketUserDbState(user);
+            if (dbState.active) {
+              socket.user = user;
+              joinSocketRoleRooms(socket, user);
+            } else if (dbState.exists) {
+              tokenBlockedByStatus = true;
+            }
           }
         }
         if (isValidCloudRelaySecret(socket.handshake.auth?.relaySecret)) {
           socket.isCloudRelay = true;
+        }
+        const remoteIp = socket.handshake?.address || socket.conn?.remoteAddress || "";
+        if (!socket.user && !tokenBlockedByStatus && !IS_RENDER_CLOUD2 && isLoopbackAddress(remoteIp) && isValidLocalCompilerSecret(socket.handshake.auth?.localCompilerSecret)) {
+          socket.isLocalCompiler = true;
         }
         next();
       });
@@ -149289,19 +149508,30 @@ var require_registerSocketHandlers = __commonJS({
           dotnetManager2.cancelInstallDotnet(io2);
         });
         let activeProcess = null;
-        const authenticateSocket = async (targetSocket, token) => {
+        const authenticateSocket = async (targetSocket, token, localCompilerSecret = null) => {
           if (targetSocket.user) {
             joinSocketRoleRooms(targetSocket, targetSocket.user);
             return targetSocket.user;
           }
+          let tokenBlockedByStatus = false;
           if (token && typeof token === "string") {
             const verified = verifySessionToken(token);
-            if (verified && await isSocketUserActiveInDb(verified)) {
-              targetSocket.user = verified;
-              joinSocketRoleRooms(targetSocket, verified);
-              targetSocket.emit("authenticated", { user: { id: verified.id, email: verified.email, role: verified.role } });
-              return targetSocket.user;
+            if (verified) {
+              const dbState = await getSocketUserDbState(verified);
+              if (dbState.active) {
+                targetSocket.user = verified;
+                joinSocketRoleRooms(targetSocket, verified);
+                targetSocket.emit("authenticated", { user: { id: verified.id, email: verified.email, role: verified.role } });
+                return targetSocket.user;
+              }
+              if (dbState.exists) {
+                tokenBlockedByStatus = true;
+              }
             }
+          }
+          const remoteIp = targetSocket.handshake?.address || targetSocket.conn?.remoteAddress || "";
+          if (!tokenBlockedByStatus && !IS_RENDER_CLOUD2 && isLoopbackAddress(remoteIp) && isValidLocalCompilerSecret(localCompilerSecret || targetSocket.handshake?.auth?.localCompilerSecret)) {
+            targetSocket.isLocalCompiler = true;
           }
           return null;
         };
@@ -149399,7 +149629,7 @@ var require_registerSocketHandlers = __commonJS({
           try {
             if (cIdStr && cIdStr !== "none" && cIdStr !== "undefined" && cIdStr !== "default") {
               dbLogs = await db2.all(
-                `SELECT * FROM proctor_session_logs WHERE (assignment_id = ? OR CAST(assignment_id AS TEXT) = ?) AND (classroom_id = ? OR CAST(classroom_id AS TEXT) = ? OR classroom_id IS NULL) ORDER BY id ASC`,
+                `SELECT * FROM proctor_session_logs WHERE (assignment_id = ? OR CAST(assignment_id AS TEXT) = ?) AND (classroom_id = ? OR CAST(classroom_id AS TEXT) = ? OR classroom_id IS NULL OR classroom_id = 'none' OR classroom_id = 'default' OR classroom_id = '') ORDER BY id ASC`,
                 aIdStr,
                 aIdStr,
                 cIdStr,
@@ -149692,8 +149922,10 @@ var require_registerSocketHandlers = __commonJS({
         }
         socket.on("compile_code", async (data) => {
           try {
-            if (!socket.user) await authenticateSocket(socket, data?.token || socket.handshake.auth?.token);
-            if (!socket.user) {
+            if (!socket.user && !socket.isLocalCompiler) {
+              await authenticateSocket(socket, data?.token || socket.handshake.auth?.token, data?.localCompilerSecret);
+            }
+            if (!socket.user && !socket.isLocalCompiler) {
               socket.emit("terminal_output", "Error: Authentication required to execute code. Please log in.\n");
               return socket.emit("process_exit", { code: 1 });
             }
@@ -149803,7 +150035,9 @@ var require_registerSocketHandlers = __commonJS({
           }
         });
         socket.on("terminal_input", (input) => {
-          if (activeProcess && activeProcess.stdin) activeProcess.stdin.write(input + "\n");
+          if (activeProcess && activeProcess.stdin && !activeProcess.stdin.destroyed) {
+            activeProcess.stdin.write(String(input ?? "") + "\n");
+          }
         });
         socket.on("stop_code", () => {
           if (activeProcess) {
@@ -149823,9 +150057,11 @@ var require_registerSocketHandlers = __commonJS({
         socket.on("run_test_cases", async (data) => {
           let acquiredTestKey = null;
           try {
-            if (!socket.user) await authenticateSocket(socket, data?.token || socket.handshake.auth?.token);
+            if (!socket.user && !socket.isLocalCompiler) {
+              await authenticateSocket(socket, data?.token || socket.handshake.auth?.token, data?.localCompilerSecret);
+            }
             const { code, extraFiles = [], testCases = [], language } = data || {};
-            if (!socket.user) {
+            if (!socket.user && !socket.isLocalCompiler) {
               return socket.emit("test_cases_results", {
                 results: (testCases || []).map((tc) => ({
                   id: tc.id,
@@ -150191,10 +150427,28 @@ var require_registerSocketHandlers = __commonJS({
           const existing = activeStudents[studentKey] || {};
           const existingLogs = Array.isArray(existing.logs) ? existing.logs : [];
           let mergedLogs = existingLogs;
-          const hasIncomingLogs = Array.isArray(data.logs) && data.logs.length > 0;
+          const isNewOrSwitched = !existing.studentId || existing.classroomId !== classroomId || existing.assignmentId !== assignmentId;
+          let dbPriorLogs = [];
+          if ((isExplicitEnter || isNewOrSwitched) && existingLogs.length === 0 && assignmentId && assignmentId !== "none") {
+            const sIdL = String(studentId || "").trim().toLowerCase();
+            const sNameL = String(studentName || "").trim().toLowerCase();
+            dbPriorLogs = await db2.all(
+              `SELECT * FROM proctor_session_logs
+                     WHERE (assignment_id = ? OR CAST(assignment_id AS TEXT) = ?)
+                       AND (LOWER(TRIM(student_id)) = ? OR LOWER(TRIM(student_name)) = ? OR LOWER(TRIM(student_id)) = ? OR LOWER(TRIM(student_name)) = ?)
+                     ORDER BY id ASC`,
+              assignmentId,
+              String(assignmentId),
+              sIdL,
+              sIdL,
+              sNameL,
+              sNameL
+            ).catch(() => []);
+          }
+          const hasIncomingLogs = Array.isArray(data.logs) && data.logs.length > 0 || dbPriorLogs.length > 0;
           if (hasIncomingLogs) {
             const map3 = /* @__PURE__ */ new Map();
-            [...existingLogs, ...data.logs].forEach((l3) => {
+            [...existingLogs, ...dbPriorLogs, ...Array.isArray(data.logs) ? data.logs : []].forEach((l3) => {
               if (!l3) return;
               const k5 = `${l3.id || ""}-${l3.action || l3.message || ""}-${l3.time || ""}`;
               if (!map3.has(k5)) {
@@ -150212,7 +150466,6 @@ var require_registerSocketHandlers = __commonJS({
             mergedLogs = Array.from(map3.values()).sort((a5, b5) => (b5.id || 0) - (a5.id || 0));
           }
           const resolvedAvatar = data.avatar && String(data.avatar).trim() ? data.avatar : existing.avatar || "";
-          const isNewOrSwitched = !existing.studentId || existing.classroomId !== classroomId || existing.assignmentId !== assignmentId;
           const updated = {
             ...existing,
             ...data,

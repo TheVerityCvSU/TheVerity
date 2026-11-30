@@ -4,6 +4,16 @@ import './index.css';
 import App from './App.jsx';
 import { GoogleOAuthProvider } from '@react-oauth/google';
 import { MotionConfig } from 'framer-motion';
+import { useLowSpecMode } from './hooks/useLowSpecMode';
+
+function AdaptiveMotionConfig({ children }) {
+  const { isLowSpec } = useLowSpecMode();
+  return (
+    <MotionConfig reducedMotion={isLowSpec ? 'always' : 'never'}>
+      {children}
+    </MotionConfig>
+  );
+}
 
 class ErrorBoundary extends React.Component {
   constructor(props) {
@@ -72,9 +82,9 @@ createRoot(document.getElementById('root')).render(
   <StrictMode>
     <GoogleOAuthProvider clientId={import.meta.env.VITE_GOOGLE_CLIENT_ID}>
       <ErrorBoundary>
-        <MotionConfig reducedMotion="never">
+        <AdaptiveMotionConfig>
           <App />
-        </MotionConfig>
+        </AdaptiveMotionConfig>
       </ErrorBoundary>
     </GoogleOAuthProvider>
   </StrictMode>,
