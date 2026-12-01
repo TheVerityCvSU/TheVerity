@@ -17,6 +17,9 @@ export default function RegisterFormCard({
   onSubmit,
   onGoogleClick,
   onBackToLogin,
+  acceptedTerms = false,
+  onToggleTerms,
+  onOpenTerms,
 }) {
   const trimmedEmail = (formData.email || '').trim().toLowerCase();
   const domainPart = trimmedEmail.split('@')[1] || '';
@@ -70,18 +73,6 @@ export default function RegisterFormCard({
             color: isDark ? '#f4f4f5' : '#4b5563',
           }}
         />
-        <div
-          style={{
-            marginTop: '6px',
-            paddingLeft: '4px',
-            fontSize: '0.78rem',
-            color: hasInvalidDomain ? '#ef4444' : (isDark ? '#a1a1aa' : '#6b7280'),
-          }}
-        >
-          {hasInvalidDomain
-            ? 'Please enter an official @cvsu.edu.ph email address.'
-            : 'Only official @cvsu.edu.ph email accounts can register.'}
-        </div>
       </div>
 
       <div style={{ position: 'relative' }}>
@@ -194,6 +185,68 @@ export default function RegisterFormCard({
             onChange={() => setFormData({ ...formData, role: 'Teacher' })}
             style={styles.checkbox}
           /> Teacher
+        </label>
+      </div>
+
+      {/* Terms and Conditions Agreement */}
+      <div
+        style={{
+          display: 'flex',
+          alignItems: 'flex-start',
+          gap: '10px',
+          padding: '10px 12px',
+          borderRadius: '12px',
+          backgroundColor: isDark ? '#2e2e34' : '#f8fafc',
+          border: `1px solid ${isDark ? '#3f3f46' : '#e2e8f0'}`,
+        }}
+      >
+        <input
+          id="register-accept-terms"
+          type="checkbox"
+          checked={acceptedTerms}
+          onChange={(e) => onToggleTerms?.(e.target.checked)}
+          aria-required="true"
+          style={{
+            width: '17px',
+            height: '17px',
+            marginTop: '2px',
+            cursor: 'pointer',
+            accentColor: '#10b981',
+            flexShrink: 0,
+          }}
+        />
+        <label
+          htmlFor="register-accept-terms"
+          style={{
+            fontSize: '0.82rem',
+            lineHeight: 1.45,
+            color: isDark ? '#d4d4d8' : '#475569',
+            cursor: 'pointer',
+            userSelect: 'none',
+          }}
+        >
+          I have read and agree to The Verity{' '}
+          <button
+            type="button"
+            onClick={(e) => {
+              e.preventDefault();
+              onOpenTerms?.();
+            }}
+            style={{
+              background: 'none',
+              border: 'none',
+              padding: 0,
+              color: '#10b981',
+              fontWeight: '600',
+              fontSize: 'inherit',
+              cursor: 'pointer',
+              textDecoration: 'underline',
+              textUnderlineOffset: '2px',
+            }}
+          >
+            Terms and Conditions
+          </button>
+          , including exam proctoring and CvSU data privacy policies.
         </label>
       </div>
 

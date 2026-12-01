@@ -15,6 +15,7 @@ import {
 import RegisterFormCard from '../components/auth/RegisterFormCard';
 import RegisterOtpCard from '../components/auth/RegisterOtpCard';
 import AuthToast from '../components/auth/AuthToast';
+import TermsAndConditionsModal from '../components/auth/TermsAndConditionsModal';
 import { styles } from './registerStyles';
 
 export default function Register({ onBackToLogin, onLogin }) {
@@ -35,6 +36,8 @@ export default function Register({ onBackToLogin, onLogin }) {
   const [loading, setLoading] = useState(false);
   const [resendCooldown, setResendCooldown] = useState(0);
   const [resending, setResending] = useState(false);
+  const [acceptedTerms, setAcceptedTerms] = useState(false);
+  const [showTermsModal, setShowTermsModal] = useState(false);
 
   const handleVerifyOtp = async (e, codeOverride = null) => {
     if (e) e.preventDefault();
@@ -137,6 +140,10 @@ export default function Register({ onBackToLogin, onLogin }) {
 
   const handleGoogleClick = () => {
     setMessage(null);
+    if (!acceptedTerms) {
+      setMessage({ type: 'error', text: 'Please accept the Terms and Conditions before signing up with Google.' });
+      return;
+    }
     startExternalGoogleAuth({
       role: formData.role || 'Student',
       initialPassword: formData.password || ''
@@ -146,6 +153,10 @@ export default function Register({ onBackToLogin, onLogin }) {
   const handleInitiateOtp = async (e) => {
     e.preventDefault();
     setMessage(null);
+    if (!acceptedTerms) {
+      setMessage({ type: 'error', text: 'Please read and accept the Terms and Conditions to continue.' });
+      return;
+    }
     if (!isValidCvsuEmail(formData.email)) {
       setMessage({ type: 'error', text: CVSU_EMAIL_ERROR });
       return;
@@ -289,6 +300,14 @@ export default function Register({ onBackToLogin, onLogin }) {
             onSubmit={handleInitiateOtp}
             onGoogleClick={handleGoogleClick}
             onBackToLogin={onBackToLogin}
+            acceptedTerms={acceptedTerms}
+            onToggleTerms={(checked) => {
+              setAcceptedTerms(checked);
+              if (checked && message?.type === 'error') {
+                setMessage(null);
+              }
+            }}
+            onOpenTerms={() => setShowTermsModal(true)}
           />
         ) : (
           <RegisterOtpCard
@@ -309,6 +328,19 @@ export default function Register({ onBackToLogin, onLogin }) {
           />
         )}
       </motion.div>
+
+      <TermsAndConditionsModal
+        isOpen={showTermsModal}
+        isDark={isDark}
+        onClose={() => setShowTermsModal(false)}
+        accepted={acceptedTerms}
+        onAccept={() => {
+          setAcceptedTerms(true);
+          if (message?.type === 'error') {
+            setMessage(null);
+          }
+        }}
+      />
     </div>
   );
 }
