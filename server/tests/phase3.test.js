@@ -851,7 +851,18 @@ test('security hardening: blocks google_sso_user takeover, wildcard login, numer
       else process.env.VERITY_LOCAL_COMPILER_SECRET = prevLocalSecret;
     }
 
-    // 9. POST /upload-raw rejects oversized Content-Length (> 200 MB)
+    // 9. selectGitHubReleaseAsset prefers Setup installers over Portable and isolates Admin vs User assets
+    const { selectGitHubReleaseAsset } = require('../routes/system');
+    const mockAssets = [
+      { name: 'The.Verity.Admin.Portable.exe', browser_download_url: 'https://example.com/admin-portable.exe' },
+      { name: 'The.Verity.Admin.Setup.exe', browser_download_url: 'https://example.com/admin-setup.exe' },
+      { name: 'The.Verity.1.0.1.Portable.exe', browser_download_url: 'https://example.com/user-portable.exe' },
+      { name: 'The.Verity.Setup.1.0.1.exe', browser_download_url: 'https://example.com/user-setup.exe' },
+    ];
+    assert.equal(selectGitHubReleaseAsset(mockAssets, true)?.name, 'The.Verity.Admin.Setup.exe');
+    assert.equal(selectGitHubReleaseAsset(mockAssets, false)?.name, 'The.Verity.Setup.1.0.1.exe');
+
+    // 10. POST /upload-raw rejects oversized Content-Length (> 200 MB)
     await new Promise((resolve, reject) => {
       const u = new URL(`${baseUrl}/upload-raw?filename=huge.mp4`);
       const req = http.request({

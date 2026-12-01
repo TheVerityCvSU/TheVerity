@@ -45,6 +45,77 @@ function findLocalInstallers(dirs, isAdmin) {
     return found;
 }
 
+function selectGitHubReleaseAsset(assets = [], isAdmin = false) {
+    return (Array.isArray(assets) ? assets : []).find((a) => {
+        const name = String(a?.name || '');
+        if (!/\.exe$/i.test(name) || /portable/i.test(name)) return false;
+        return isAdmin ? /admin/i.test(name) : !/admin/i.test(name);
+    }) || (Array.isArray(assets) ? assets : []).find((a) => {
+        const name = String(a?.name || '');
+        return isAdmin ? /admin.*\.exe$/i.test(name) : /\.exe$/i.test(name) && !/admin/i.test(name);
+    }) || null;
+}
+
+async function resolveGitHubReleaseUpdate(ghRepo, isAdmin) {
+    // 1. Try GitHub REST API (fast structured asset list)
+    try {
+        const controller = new AbortController();
+        const timeout = setTimeout(() => controller.abort(), 3500);
+        const ghRes = await fetch(`https://api.github.com/repos/${ghRepo}/releases/latest`, {
+            headers: { 'User-Agent': 'The-Verity-App' },
+            signal: controller.signal
+        });
+        clearTimeout(timeout);
+        if (ghRes.ok) {
+            const releaseData = await ghRes.json();
+            const tagName = String(releaseData.tag_name || '').replace(/^v/i, '').trim();
+            const asset = selectGitHubReleaseAsset(releaseData.assets, isAdmin);
+            return { tagName, assetUrl: asset?.browser_download_url || null, assetName: asset?.name || null };
+        }
+    } catch (_) { }
+
+    // 2. Fallback if api.github.com is rate-limited on Render shared IP: resolve latest tag redirect + expanded_assets HTML
+    try {
+        const controller = new AbortController();
+        const timeout = setTimeout(() => controller.abort(), 4500);
+        const latestRes = await fetch(`https://github.com/${ghRepo}/releases/latest`, {
+            headers: { 'User-Agent': 'The-Verity-App' },
+            redirect: 'manual',
+            signal: controller.signal
+        });
+        clearTimeout(timeout);
+        const loc = latestRes.headers.get('location') || '';
+        const tagMatch = loc.match(/\/releases\/tag\/([^/?#]+)/i);
+        const rawTag = tagMatch ? tagMatch[1].trim() : '';
+        const tagName = rawTag.replace(/^v/i, '').trim();
+        if (!rawTag) return null;
+
+        const assetsCtrl = new AbortController();
+        const assetsTimer = setTimeout(() => assetsCtrl.abort(), 4500);
+        const assetsRes = await fetch(`https://github.com/${ghRepo}/releases/expanded_assets/${encodeURIComponent(rawTag)}`, {
+            headers: { 'User-Agent': 'The-Verity-App' },
+            signal: assetsCtrl.signal
+        });
+        clearTimeout(assetsTimer);
+        if (!assetsRes.ok) return { tagName, assetUrl: null, assetName: null };
+
+        const html = await assetsRes.text();
+        const hrefRegex = /href="([^"]*\/releases\/download\/[^"]+\.exe)"/gi;
+        const parsedAssets = [];
+        let m;
+        while ((m = hrefRegex.exec(html)) !== null) {
+            const relHref = m[1];
+            const fullUrl = relHref.startsWith('http') ? relHref : `https://github.com${relHref}`;
+            const fileName = decodeURIComponent(fullUrl.split('/').pop() || '');
+            parsedAssets.push({ name: fileName, browser_download_url: fullUrl });
+        }
+        const asset = selectGitHubReleaseAsset(parsedAssets, isAdmin);
+        return { tagName, assetUrl: asset?.browser_download_url || null, assetName: asset?.name || null };
+    } catch (_) {
+        return null;
+    }
+}
+
 /**
  * Registers health checks, update distribution, cloud/LAN sync triggers,
  * .NET bootstrap endpoints, maintenance/kiosk config, and active activity badges.
@@ -120,27 +191,15 @@ function registerSystemRoutes(app, {
             }
         }
 
-        try {
-            const controller = new AbortController();
-            const timeout = setTimeout(() => controller.abort(), 3500);
-            const ghRepo = (process.env.GITHUB_REPO || 'TheVerityCvSU/TheVerity').trim();
-            const ghRes = await fetch(`https://api.github.com/repos/${ghRepo}/releases/latest`, {
-                headers: { 'User-Agent': 'The-Verity-App' },
-                signal: controller.signal
-            });
-            clearTimeout(timeout);
-            if (ghRes.ok) {
-                const releaseData = await ghRes.json();
-                const tagName = (releaseData.tag_name || '').replace(/^v/i, '').trim();
-                if (tagName && compareSemver(tagName, latestVersion)) {
-                    latestVersion = tagName;
-                    const asset = (releaseData.assets || []).find(a =>
-                        isAdmin ? /admin.*\.exe$/i.test(a.name) : /\.exe$/i.test(a.name) && !/admin/i.test(a.name)
-                    );
-                    if (asset?.browser_download_url) githubDownloadUrl = asset.browser_download_url;
-                }
+        const ghRepo = (process.env.GITHUB_REPO || 'TheVerityCvSU/TheVerity').trim();
+        const ghRelease = await resolveGitHubReleaseUpdate(ghRepo, isAdmin);
+        if (ghRelease?.tagName) {
+            const matchesOrNewer = compareSemver(ghRelease.tagName, latestVersion) || ghRelease.tagName === latestVersion;
+            if (ghRelease.assetUrl && matchesOrNewer) {
+                latestVersion = ghRelease.tagName;
+                githubDownloadUrl = ghRelease.assetUrl;
             }
-        } catch (_) { }
+        }
 
         if (!githubDownloadUrl && localInstallers.length > 0 && !process.env.LATEST_APP_VERSION) {
             latestVersion = localInstallers[0].version;
@@ -211,30 +270,18 @@ function registerSystemRoutes(app, {
         }
 
         try {
-            const controller = new AbortController();
-            const timeout = setTimeout(() => controller.abort(), 4000);
             const ghRepo = (process.env.GITHUB_REPO || 'TheVerityCvSU/TheVerity').trim();
-            const ghRes = await fetch(`https://api.github.com/repos/${ghRepo}/releases/latest`, {
-                headers: { 'User-Agent': 'The-Verity-App' },
-                signal: controller.signal
-            });
-            clearTimeout(timeout);
-            if (ghRes.ok) {
-                const releaseData = await ghRes.json();
-                const asset = (releaseData.assets || []).find(a =>
-                    isAdmin ? /admin.*\.exe$/i.test(a.name) : /\.exe$/i.test(a.name) && !/admin/i.test(a.name)
-                );
-                if (asset?.browser_download_url) {
-                    const downloadStream = await fetch(asset.browser_download_url);
-                    if (downloadStream.ok) {
-                        res.setHeader('Content-Disposition', `attachment; filename="${asset.name || 'The-Verity-Setup.exe'}"`);
-                        res.setHeader('Content-Type', 'application/octet-stream');
-                        if (downloadStream.headers.get('content-length')) {
-                            res.setHeader('Content-Length', downloadStream.headers.get('content-length'));
-                        }
-                        const { Readable } = require('stream');
-                        return Readable.fromWeb(downloadStream.body).pipe(res);
+            const ghRelease = await resolveGitHubReleaseUpdate(ghRepo, isAdmin);
+            if (ghRelease?.assetUrl) {
+                const downloadStream = await fetch(ghRelease.assetUrl);
+                if (downloadStream.ok) {
+                    res.setHeader('Content-Disposition', `attachment; filename="${ghRelease.assetName || 'The-Verity-Setup.exe'}"`);
+                    res.setHeader('Content-Type', 'application/octet-stream');
+                    if (downloadStream.headers.get('content-length')) {
+                        res.setHeader('Content-Length', downloadStream.headers.get('content-length'));
                     }
+                    const { Readable } = require('stream');
+                    return Readable.fromWeb(downloadStream.body).pipe(res);
                 }
             }
         } catch (_) { }
@@ -347,4 +394,4 @@ function registerSystemRoutes(app, {
     });
 }
 
-module.exports = { registerSystemRoutes };
+module.exports = { registerSystemRoutes, selectGitHubReleaseAsset, resolveGitHubReleaseUpdate };

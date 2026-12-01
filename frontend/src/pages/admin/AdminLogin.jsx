@@ -132,8 +132,9 @@ export default function AdminLogin({ onLogin }) {
           <div>
             <label style={{ ...styles.label, color: isDark ? '#d4d4d8' : '#475569' }}>Admin Identifier / Email</label>
             <input
-              type="email"
-              placeholder="admin@example.com"
+              type="text"
+              placeholder="Username"
+              autoComplete="username"
               required
               value={email}
               onChange={(e) => setEmail(e.target.value)}
@@ -151,7 +152,8 @@ export default function AdminLogin({ onLogin }) {
             <div style={{ position: 'relative' }}>
               <input
                 type={showPassword ? 'text' : 'password'}
-                placeholder="••••••••••••"
+                placeholder="Password"
+                autoComplete="current-password"
                 required
                 value={password}
                 onChange={(e) => setPassword(e.target.value)}
